@@ -1,28 +1,13 @@
 {% load rest_framework %}
 {% load static %}
 <div id='report' class="container-fluid m-0 p-0">
-    <div class="d-flex flex-row align-items-center justify-content-end gap-3 px-0" style="height: 35px; background-color: rgb(33 37 41)">
-        <div id="reportNotifications" class="d-flex flex-wrap align-items-center gap-2 px-2 m-2 me-auto"
-            style="border: 1px dashed; border-radius: 0.375rem; background-color: transparent; min-height: 24px; display: none;">
-            <!-- notification items get inserted/removed here via JS -->
-        </div>
-        <button id="toggleHeaderFooterBtn" class="btn btn-sm btn-link text-light p-0 px-1" type="button"
-            data-bs-toggle="collapse" data-bs-target="#sessionLogsPanel"
-            aria-expanded="false" aria-controls="sessionLogsPanel"
-            data-bs-toggle-tooltip="tooltip" data-bs-placement="top" title="Collapse header/footer">
-            <i class="bi bi-arrow-bar-down" id="toggleHeaderFooterIcon"></i>
-        </button>
-        {% if grid.collection_mode == "screening" %}
-        <span class="badge rounded-3 category-screening px-4 py-1"
-            data-bs-toggle="tooltip" data-bs-placement="top" title="Session Type">
-            SCREENING
-        </span>
-        {% else %}
-        <span class="badge rounded-3 category-collection px-4 py-1" 
-            data-bs-toggle="tooltip" data-bs-placement="top" title="Session Type">
-            DATA COLLECTION
-        </span>
-        {% endif %}
+    <div class="d-flex flex-row align-items-center justify-content-start gap-3 px-0" style="height: 35px; background-color: rgb(33 37 41)">
+        <a id="sessionStatus" tabindex="0" role="button" class="btn btn-sm btn-secondary p-0 px-1 ms-1" data-bs-container="body" data-bs-toggle="popover" 
+            title="Session Status" data-bs-placement="bottom" data-bs-trigger="focus" 
+            data-bs-content="And here's some amazing content. It's very engaging. Right?">
+            {{grid.session_id}} | {% if grid.collection_mode == "screening" %}SCREENING{% else %}DATA COLLECTION{% endif %}
+            <!-- <i class="bi bi-circle-fill"></i> -->
+        </a>
         <span class="badge border border-secondary rounded-3 text-dark p-2 py-1" style="background-color: #ced4da;"
             data-bs-toggle="tooltip"
             data-bs-placement="top"
@@ -35,8 +20,22 @@
             title="Detector">
             <span id="detector">{{grid.session_id.detector_id}}</span>
         </span>
+        <div id="reportNotifications" class="d-flex flex-wrap align-items-center gap-2 px-2 ms-auto"
+            style="border: 1px dashed; border-radius: 0.375rem; background-color: transparent; min-height: 24px; display: none;">
+            <!-- notification items get inserted/removed here via JS -->
+        </div>
+        <button id="toggleLoggingBtn" class="btn btn-sm btn-link text-light p-0 px-1" type="button"
+            data-bs-toggle="collapse" data-bs-target="#sessionLogsPanel"
+            aria-expanded="false" aria-controls="sessionLogsPanel"
+            data-bs-toggle-tooltip="tooltip" data-bs-placement="top" title="Collapse header/footer">
+            Show Logs
+        </button>
+        <button id="pause" class="btn btn-sm text-light p-0 px-1 btn-link" type="button"
+            data-bs-toggle="tooltip" title="Pause between grids">
+            <i class="bi bi-pause-btn-fill"></i>
+        </button>
         {% if useMicroscope %}
-        <div class="col-2 d-flex align-items-center text-light p-2 py-1">
+        <div class="col-2 d-flex align-items-center text-light pe-2">
             <a id='runAutoscreen' class="btn btn-primary btn-sm dropdown-toggle w-100" href="#" role="button" 
             data-bs-toggle="dropdown" aria-expanded="false" style="line-height: 1; padding: 4px 10px;">
                 Session Controls
@@ -56,11 +55,22 @@
         <div class="card top-panel-body d-flex flex-column p-0 m-0" data-bs-theme="dark">
             <div class="card-header p-0">
                 <ul class="nav nav-tabs card-header-tabs px-1 m-0 d-flex w-100" style="height: 28px;">
-                    <li class="nav-item">
+                    <li class="nav-item position-relative">
                         <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-main-log" type="button" role="tab">Main Output</button>
+                        <a class="tab-download bi bi-download"
+                            href="/api/sessions/{{ grid.session_id.session_id }}/download_logs/?file_type=run"
+                            title="Download main log" aria-label="Download main log"></a>
                     </li>
-                    <li class="nav-item">
+                    <li class="nav-item position-relative">
                         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-process-log" type="button" role="tab">Processing Pipeline Output</button>
+                        <a class="tab-download bi bi-download"
+                            href="/api/sessions/{{ grid.session_id.session_id }}/download_logs/?file_type=process"
+                            title="Download pipeline log" aria-label="Download pipeline log"></a>
+                    </li>
+                    <li class="nav-item ms-auto d-flex align-items-center" style="min-width: 0; max-width: 60%;"">
+                        <p id="disk" class="text-truncate px-2 mb-0" style="color: #adb5bd; font-size: .85rem;">
+                            Loading...
+                        </p>
                     </li>
                 </ul>
             </div>
@@ -244,7 +254,7 @@
                 </div>
             </div>
         </div>
-        <div id="gridCardFooter" class="card-footer bg-light py-1 px-1 pe-5 align-items-center w-100 h-80">
+        <div id="gridCardFooter" class="card-footer d-flex bg-light py-1 px-1 pe-5 align-items-center w-100 h-80">
             <div class='d-flex align-items-center gap-1'>
                 <button id='gridParamBtn' class="btn btn-sm btn-ghost" type="button"
                     hx-get="{% url 'collectionParams' grid_id=grid.grid_id %}" 
@@ -335,80 +345,16 @@
 
 
 <style>
-    #toggleHeaderFooterBtn[aria-expanded="true"] #toggleHeaderFooterIcon {
-        transform: rotate(180deg);
-    }
-    #toggleHeaderFooterBtn {
-        text-decoration: none;
-        background-color: rgba(255, 255, 255, 0.1);
-        transition: background-color 0.15s ease-in-out;
-    }
-    #toggleHeaderFooterBtn:hover,
-    #toggleHeaderFooterBtn:focus {
-        background-color: rgba(255, 255, 255, 0.25);
-        color: #fff;
-    }
-    #toggleHeaderFooterIcon {
-        transition: transform 0.15s ease-in-out;
-        display: inline-block;
-    }
-    #gridCardFooter.collapse:not(.show) {
-        display: none !important;
-    }
-    #gridCardFooter.show {
-        display: flex !important;
-        align-items: center;
-    }
-    .top-panel-body {
-        resize: vertical;          /* drag handle in the bottom-right corner */
-        overflow: hidden;            /* required, or resize does nothing */
-        height: 200px;             /* standard height on load */
-        min-height: 60px;
-        max-height: 80vh;
-        background: #212529;
-        border-radius: 0;
-        border-bottom-left-radius: .4rem;
-        border-bottom-right-radius: .4rem;
-    }
 
-    .top-panel-body .nav-tabs {
-        border-bottom: 1px solid #444444;
-    }
-
-    .top-panel-body .nav-tabs .nav-link {
-        color: #ced4da;
-        padding-top: 3px;
-        border: 1px solid transparent;
-    }
-    .top-panel-body .nav-tabs .nav-link:hover,
-    .top-panel-body .nav-tabs .nav-link:focus {
-        background: #353a3f;
-        color: #ced4da;
-    } 
-    .top-panel-body .nav-tabs .nav-link.active {
-        color: #ced4da;
-        background: #212529;
-        border-color: #444444 #444444 #212529;
-    }
-    /* log viewers fill the pane and scroll internally */
-    .log-viewer {
-        height: 100%;
-        overflow-y: auto;
-        background: #212529;
-        color: #c8c8c8;
-        border: 0;
-        border-radius: 0;
-        padding: .4rem .6rem;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: .85rem;
-        white-space: pre-wrap;
-    }
 </style>
 
 {% block script %}
 <script src="{% static 'common_components.js' %}"></script>
 <script src="{% static 'image_interactions.js' %}"></script>
 <script>
+    $(document).ready(function(){
+        $('body [data-bs-toggle="popover"]').popover();  
+    });
     var reportscript = "{% static 'reports.js' %}";
     var websocketscript = "{% static 'websocket.js' %}";
 </script>
