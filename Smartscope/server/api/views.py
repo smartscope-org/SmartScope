@@ -265,7 +265,7 @@ class SidePanel(APIView):
 class ReportPanel(APIView):
     permission_classes = [permissions.IsAuthenticated]
     renderer_classes = [TemplateHTMLRenderer]
-    template_name = 'report.html'
+    template_name = 'autoscreenViewer/session_page.html'
 
     def get(self, request):
         # smartscopeServerLog.info(request.query_params)

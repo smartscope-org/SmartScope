@@ -167,14 +167,14 @@ def session_full_state(session_id: str):
     ]
 
     # collecting pause state if session is still active
-    if obj.isSetup:
-        check_output = check_pause(str(obj.directory))
-        pause_status = 'signal_send' if check_output['paused'] else 'signal_received'
-        pause_setup = 'pause_set' if check_output['pause'] else 'pause_unset'
-        full_state.extend([
-            {'type': 'pause_status', 'status': pause_status},
-            {'type': 'pause_conf', 'status': pause_setup}
-        ])
+    # if obj.isSetup:
+    check_output = check_pause(str(obj.directory))
+    pause_status = 'signal_send' if check_output['paused'] else 'signal_received'
+    pause_setup = 'pause_set' if check_output['pause'] else 'pause_unset'
+    full_state.extend([
+        {'type': 'pause_status', 'status': pause_status},
+        {'type': 'pause_conf', 'status': pause_setup}
+    ])
 
     return full_state
 

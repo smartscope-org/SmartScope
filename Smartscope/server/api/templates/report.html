@@ -31,7 +31,9 @@
             Show Logs
         </button>
         <button id="pause" class="btn btn-sm text-light p-0 px-1 btn-link" type="button"
-            data-bs-toggle="tooltip" title="Pause between grids">
+            data-bs-toggle="tooltip" title="Pause between grids" 
+            onclick="togglePause('{{ grid.session_id.session_id }}')"
+            >
             <i class="bi bi-pause-btn-fill"></i>
         </button>
         {% if useMicroscope %}
@@ -64,10 +66,10 @@
                     <li class="nav-item position-relative">
                         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-process-log" type="button" role="tab">Processing Pipeline Output</button>
                         <a class="tab-download bi bi-download"
-                            href="/api/sessions/{{ grid.session_id.session_id }}/download_logs/?file_type=process"
+                            href="/api/sessions/{{ grid.session_id.session_id }}/download_logs/?file_type=proc"
                             title="Download pipeline log" aria-label="Download pipeline log"></a>
                     </li>
-                    <li class="nav-item ms-auto d-flex align-items-center" style="min-width: 0; max-width: 60%;"">
+                    <li class="nav-item ms-auto d-flex align-items-center" style="min-width: 0; max-width: 60%;">
                         <p id="disk" class="text-truncate px-2 mb-0" style="color: #adb5bd; font-size: .85rem;">
                             Loading...
                         </p>
@@ -345,7 +347,24 @@
 
 
 <style>
-
+    .top-panel-body .card-body {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+    .top-panel-body .tab-content {
+        position: relative;
+        height: 100%;
+    }
+    .top-panel-body .tab-pane {
+        position: absolute;
+        inset: 0;                         /* pane = exactly the size of the tab area */
+    }
+    .top-panel-body .log-viewer {
+        height: 100%;
+        overflow-y: scroll;               /* always show the scrollbar (use auto to show only when needed) */
+        scrollbar-width: thin;
+        scrollbar-color: #6c757d #212529; /* thumb, track */
+    }
 </style>
 
 {% block script %}

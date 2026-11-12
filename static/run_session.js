@@ -48,27 +48,6 @@ async function startSession(start = true, screeningMode = false) {
         // try {
             let requestData = { 'start': start, 'screening_mode': screeningMode };
             return apifetchAsync(url, requestData, "POST", message='Starting session')
-        //     const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value || "";
-        //     const response = await fetch(url, {
-        //         method: "POST",
-        //         headers: {
-        //             "Content-Type": "application/json",
-        //             "X-CSRFToken": csrfToken
-        //         },
-        //         body: JSON.stringify(requestData)
-        //     });
-
-        //     if (!response.ok) {
-        //         throw new Error(`Server error: ${response.status} ${response.statusText}`);
-        //     }
-
-        //     console.log("API Response:", response);
-        //     return response; // Returns the Response object directly
-
-        // } catch (error) {
-        //     console.error("API Error:", error);
-        //     return { error: error.message };
-        // }
         
     } else {
         console.log("Cancelled by user");
@@ -93,15 +72,11 @@ async function continueRun(value) {
 }
 
 function setPause(data) {
-    pause = document.getElementById('pause')
-    pause.classList.remove('btn-outline-success')
-    pause.classList.remove('btn-outline-danger')
+    const pause = document.getElementById('pause')
     console.log(data.pause)
-    if (data.pause === true) {
-        pause.classList.add('btn-outline-success')
-    } else {
-        pause.classList.add('btn-outline-danger')
-    }
+    const on = data.pause === true;
+    pause.classList.toggle('active', on); 
+    pause.setAttribute('aria-pressed', on);
 }
 
 function systemDiskUpdate(data) {
@@ -173,17 +148,6 @@ function loadlogs(data) {
             appendLine(entry.process_type, entry.line, true);
         }
     }
-    // out = document.getElementById('out')
-    // proc = document.getElementById('proc')
-    // for (const el of [out, proc]) {
-    //     console.log(el.id)
-    //     const atBottom = el.scrollHeight - el.clientHeight <= el.scrollTop + 8
-    //     const prevTop = el.scrollTop
-
-    //     el.innerHTML = data[el.id]
-    //     el.scrollTop = atBottom ? el.scrollHeight : prevTop
-    // }
-    // disk.innerHTML = `Disk usage: ${data.disk[0]} GB total <wbr>| ${data.disk[1]} GB free <wbr>| ${data.disk[2]}% full`
 }
 
 //checkIsRunning tracks staus of the session and changes the button from start to stop and vice versa
@@ -339,6 +303,6 @@ $('#removeLockButton, #forceKill').on('click', async function () {
 })
 
 // $('#stop-button').on('click', function () { start(start = false);is_running=false; checkIsRunning()})
-$('#pause').on('click', function () { togglePause() })
+// $('#pause').on('click', function () { togglePause() })
 $('#continue-next, #continue').on('click', function () { console.log(this, this.value); continueRun(this.value) })
 

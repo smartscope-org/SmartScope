@@ -1,0 +1,214 @@
+{% load rest_framework %}
+{% load static %}
+
+<div id='sessionBar' class="container-fluid m-0 p-0">
+    <div class="d-flex flex-row align-items-center justify-content-start gap-3 px-0" style="height: 35px; background-color: rgb(33 37 41)">
+        <a id="sessionStatus" tabindex="0" role="button" class="btn btn-sm btn-secondary p-0 px-1 ms-1" data-bs-container="body" data-bs-toggle="popover" 
+            title="Session Status" data-bs-placement="bottom" data-bs-trigger="focus" 
+            data-bs-content="And here's some amazing content. It's very engaging. Right?">
+            {{grid.session_id}} | {% if grid.collection_mode == "screening" %}SCREENING{% else %}DATA COLLECTION{% endif %}
+            <!-- <i class="bi bi-circle-fill"></i> -->
+        </a>
+        <span class="badge border border-secondary rounded-3 text-dark p-2 py-1" style="background-color: #ced4da;"
+            data-bs-toggle="tooltip"
+            data-bs-placement="top"
+            title="Microscope">
+            <span id="microscope">{{grid.session_id.microscope_id}}</span>
+        </span>
+        <span class="badge border border-secondary rounded-3 text-dark p-2 py-1" style="background-color: #ced4da;"
+            data-bs-toggle="tooltip"
+            data-bs-placement="top"
+            title="Detector">
+            <span id="detector">{{grid.session_id.detector_id}}</span>
+        </span>
+        <div id="reportNotifications" class="d-flex flex-wrap align-items-center gap-2 px-2 ms-auto"
+            style="border: 1px dashed; border-radius: 0.375rem; background-color: transparent; min-height: 24px; display: none;">
+            <!-- notification items get inserted/removed here via JS -->
+        </div>
+        <button id="toggleLoggingBtn" class="btn btn-sm btn-link text-light p-0 px-1" type="button"
+            data-bs-toggle="collapse" data-bs-target="#sessionLogsPanel"
+            aria-expanded="false" aria-controls="sessionLogsPanel"
+            data-bs-toggle-tooltip="tooltip" data-bs-placement="top" title="Collapse header/footer">
+            Show Logs
+        </button>
+        <button id="pause" class="btn btn-sm text-light p-0 px-1 btn-link" type="button"
+            data-bs-toggle="tooltip" title="Pause between grids" 
+            onclick="togglePause('{{ grid.session_id.session_id }}')"
+            >
+            <i class="bi bi-pause-btn-fill"></i>
+        </button>
+        {% if useMicroscope %}
+        <div class="col-2 d-flex align-items-center text-light pe-2">
+            <a id='runAutoscreen' class="btn btn-primary btn-sm dropdown-toggle w-100" href="#" role="button" 
+            data-bs-toggle="dropdown" aria-expanded="false" style="line-height: 1; padding: 4px 10px;">
+                Session Controls
+            </a>
+            <ul class="dropdown-menu" aria-labelledby="dropdownMenuLink">
+                <li><a class="dropdown-item" href="#">Start full screening</a></li>
+                <li><a class="dropdown-item" href="#">Start atlas only</a></li>
+                <li><a class="dropdown-item" href="#">Stop</a></li>
+                <li><a class="dropdown-item item-error" href="#">Force start</a></li>
+                <li><a class="dropdown-item item-error" href="#">Remove microscope lock file </a></li>
+                <li><a class="dropdown-item item-error" href="#">Force-kill session processing</a></li>
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+    <div id="sessionTabs" class="p-0">
+        <ul class="nav nav-tabs workspace-tabs px-1" id="workspaceTabs" style="height: 28px;" role="tablist">
+            <li class="nav-item position-relative" role="presentation">
+                <button class="nav-link active" id="tab-btn-session" data-bs-toggle="tab"
+                        data-bs-target="#tab-session" type="button" role="tab">Session</button>
+            </li>
+        </ul>
+
+        <div class="tab-content workspace-content" id="workspaceContent">
+            <div class="tab-pane fade show active" id="tab-session" role="tabpanel">
+                <div class="session-view">
+                    <div class="session-status">
+                        <!-- session status goes here -->
+                    </div>
+                    <div class="log-dock">
+                        <div class="log-dock-handle" title="Drag to resize"></div>
+                        <ul class="nav nav-tabs pt-1 px-1 pb-0 m-0" role="tablist">
+                            <li class="nav-item position-relative">
+                                <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-main-log" type="button" role="tab">Main Output</button>
+                                <a class="tab-download bi bi-download" href="/api/sessions/{{ session.session_id }}/download_logs/?file_type=run" 
+                                title="Download main log" aria-label="Download main log"></a>
+                            </li>
+                            <li class="nav-item position-relative">
+                                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-process-log" type="button" role="tab">Processing Pipeline Output</button>
+                                <a class="tab-download bi bi-download" href="/api/sessions/{{ session.session_id }}/download_logs/?file_type=proc" 
+                                title="Download pipeline log" aria-label="Download pipeline log"></a>
+                            </li>
+                            <li class="nav-item ms-auto d-flex align-items-center" style="min-width: 0; max-width: 60%;">
+                                <p id="disk" class="text-truncate px-2 mb-0" style="color: #adb5bd; font-size: .85rem;">&nbsp;</p>
+                            </li>
+                            <li class="nav-item d-flex align-items-center">
+                                <button class="log-dock-toggle btn btn-sm btn-link p-0 px-2" type="button" aria-expanded="true" title="Collapse logs">
+                                <i class="bi bi-chevron-down"></i>
+                                </button>
+                            </li>
+                        </ul>
+                        <div class="log-dock-body tab-content">
+                            <div class="tab-pane fade show active" id="tab-main-log" role="tabpanel">
+                                <div id="run_out" class="log-viewer">Fetching logs...</div>
+                            </div>
+                            <div class="tab-pane fade" id="tab-process-log" role="tabpanel">
+                                <div id="proc_out" class="log-viewer">Fetching logs...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- filled from the session overview fragment: status, disk, logs -->
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    /* tab area fills the height below the top bar and tabs */
+    /* .sessionBar { height: 100vh; display: flex; flex-direction: column; }
+    .sessionBar > #topBar, .workspace > .workspace-tabs { flex: 0 0 auto; }
+    .workspace-content { flex: 1 1 auto; min-height: 0; position: relative; }
+    .workspace-content > .tab-pane { position: absolute; inset: 0; overflow: auto; }
+    .workspace-content > #tab-session { overflow: hidden; }
+    /* session tab: status on top, logs at the bottom */
+    /* .session-view { height: 100%; display: flex; flex-direction: column; }
+    .session-status { flex: 1 1 auto; min-height: 0; overflow: auto; padding: .75rem; } */ 
+
+    /* log panel */
+    /* .log-dock { flex: 0 0 auto; position: relative; background: #212529; border-top: 1px solid #adb5bd; }
+    .log-dock-handle { height: 6px; margin-top: -3px; cursor: row-resize; touch-action: none; }
+    .log-dock-handle:hover { background: rgba(173, 181, 189, .4); }
+    .log-dock-body { height: 260px; position: relative; border-top: 1px solid #adb5bd; }
+    .log-dock-body > .tab-pane { position: absolute; inset: 0; }
+    .log-dock.collapsed .log-dock-body { display: none; }
+    .log-dock.collapsed .log-dock-toggle i { display: inline-block; transform: rotate(180deg); }
+    .log-dock-toggle { color: #adb5bd; } */
+
+    /* log tabs: same look you settled on before */
+    /* .log-dock .nav-tabs {
+    border-bottom: 0;
+    --bs-nav-link-color: #ced4da;
+    --bs-nav-link-hover-color: #ced4da;
+    --bs-nav-tabs-link-hover-border-color: transparent;
+    --bs-nav-tabs-link-active-color: #ced4da;
+    --bs-nav-tabs-link-active-bg: #212529;
+    --bs-nav-tabs-link-active-border-color: #adb5bd #adb5bd #212529;
+    } */
+    /* .log-dock .nav-tabs .nav-link { padding-right: 2rem; }
+    .log-dock .tab-download {
+    position: absolute; right: .5rem; top: 50%; transform: translateY(-50%);
+    color: #adb5bd; font-size: .85em; text-decoration: none;
+    }
+    .log-dock .tab-download:hover { color: #fff; } */
+
+    .log-dock {
+        background: #212529;
+        border-top: 1px solid #adb5bd;
+    }
+
+    /* keep the end of the status area from hiding behind the panel */
+    /* .session-status {
+        height: 100px;
+    }
+
+    .log-viewer {
+    height: 100%;
+    overflow-y: auto;
+    background: #212529;
+    color: #ced4da;
+    padding: .4rem .6rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .85rem;
+    white-space: pre-wrap;
+    scrollbar-width: thin;
+    scrollbar-color: #6c757d #212529;
+    } */
+</style>
+
+{% block script %}
+<script>
+    var reportscript = "{% static 'reports.js' %}";
+    var websocketscript = "{% static 'websocket.js' %}";
+
+    // function syncDockHeight(dock) {
+    //     document.documentElement.style.setProperty('--log-dock-h', dock.offsetHeight + 'px');
+    // }
+    // collapse / expand
+    document.addEventListener('click', e => {
+    const btn = e.target.closest('.log-dock-toggle');
+        if (!btn) return;
+        const collapsed = btn.closest('.log-dock').classList.toggle('collapsed');
+        // syncDockHeight(btn.closest('.log-dock'));
+        btn.setAttribute('aria-expanded', !collapsed);
+        });
+
+        // drag the top edge to resize
+    document.addEventListener('pointerdown', e => {
+        const handle = e.target.closest('.log-dock-handle');
+        if (!handle) return;
+        const dock = handle.closest('.log-dock');
+        const body = dock.querySelector('.log-dock-body');
+        const maxH = dock.closest('.session-view').clientHeight - 100;   // keep part of the status area visible
+
+        dock.classList.remove('collapsed');
+        const startY = e.clientY, startH = body.offsetHeight;
+        handle.setPointerCapture(e.pointerId);
+
+        const move = ev => {
+            const h = Math.max(60, Math.min(maxH, startH - (ev.clientY - startY)));   // dragging up grows the panel
+            body.style.height = h + 'px';
+            // syncDockHeight(dock);
+        };
+        const up = () => {
+            handle.removeEventListener('pointermove', move);
+            handle.removeEventListener('pointerup', up);
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+    });
+</script>
+
+{% endblock script %}
