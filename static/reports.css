@@ -642,7 +642,7 @@
 
 .full-page-card {
   flex-direction: column;
-  height: calc(100vh - 35px);
+  height: calc(100vh - var(--session-header-h, 30px) - 27px); 
   position: relative;
   overflow: hidden;
 }
@@ -782,101 +782,3 @@
     transition: background-color 0.15s ease;
 }
 
-#toggleLoggingBtn {
-    text-decoration: none;
-    background-color: rgb(108 117 125);
-    transition: background-color 0.15s ease-in-out;
-}
-#toggleLoggingBtn:hover,
-#toggleLoggingBtn:focus {
-    background-color: rgb(108 117 125);
-    color: #fff;
-}
-/* #gridCardFooter.collapse:not(.show) {
-    display: none !important;
-}
-#gridCardFooter.show {
-    display: flex !important;
-    align-items: center;
-} */
-.top-panel-body {
-    resize: vertical;          /* drag handle in the bottom-right corner */
-    overflow: hidden;            /* required, or resize does nothing */
-    height: 200px;             /* standard height on load */
-    min-height: 60px;
-    max-height: 80vh;
-    background: #212529;
-    border-radius: 0;
-    border-bottom-left-radius: .4rem;
-    border-bottom-right-radius: .4rem;
-}
-
-.top-panel-body .nav-tabs {
-    border-bottom: 1px solid #444444;
-}
-
-.top-panel-body .nav-tabs .nav-link {
-    color: #ced4da;
-    padding-top: 3px;
-    border: 1px solid transparent;
-}
-.top-panel-body .nav-tabs .nav-link:hover,
-.top-panel-body .nav-tabs .nav-link:focus {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ced4da;
-} 
-.top-panel-body .nav-tabs .nav-link.active {
-    color: #ced4da;
-    background: #212529;
-    border-color: #444444 #444444 #212529;
-}
-/* log viewers fill the pane and scroll internally */
-.log-viewer {
-    height: 100%;
-    overflow-y: auto;
-    background: #212529;
-    color: #c8c8c8;
-    border: 0;
-    border-radius: 0;
-    padding: .4rem .6rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: .85rem;
-    white-space: pre-wrap;
-}
-.top-panel-body .tab-download {                   
-    position: absolute;                  /* sits inside the tab box, at its right edge */
-    right: .5rem;
-    top: 50%;
-    transform: translateY(-50%);
-    color: #adb5bd;
-    font-size: .85em;
-    text-decoration: none;
-}
-.top-panel-body .tab-download:hover {
-    color: #fff;
-}
-.top-panel-body .nav-tabs .nav-link {
-    padding-right: 2rem;                 /* leaves room for the icon inside the tab */
-}
-
-#pause {
-    text-decoration: none;
-    background-color: rgb(108 117 125);
-    transition: background-color 0.15s ease-in-out;
-}
-#pause:hover,
-#pause:focus {
-    background-color: #fbd127a9;
-}
-#pause.active {
-    background-color: rgba(248, 227, 42, 0.754);     /* your original yellow */
-}
-#pause.active:hover,
-#pause.active:focus {
-    background-color: #fbd127a9;                       /* your hover yellow */
-}
-#sessionStatus {
-    color: rgb(108 117 125);
-    background-color: #ced4da;
-    font-weight: 500;
-}

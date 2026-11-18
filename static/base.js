@@ -1,5 +1,6 @@
 var url = window.location.href;
 var currentState = new Object
+let sessionSocket = null;
 
 
 
@@ -31,19 +32,12 @@ async function loadSidePanelState() {
     await loadSidePanel(null, null, push = false)
     for (const [key, val] of Object.entries(currentState)) {
         // console.log(`${key}, ${val}`)
-        if (['group', 'session_id'].includes(key) && val !== undefined) {
-            await loadSidePanel(key, val, push = false)
-            if ( key == 'session_id' ) {
-                const conn = createSessionSocket(val, {
-                    onMessage: function (event) {
-                        showNotification(event);
-                    },
-                });
-                conn.connect();
-                console.log(`Web sockets for session updates was created!`)
-            }
+        if (key == 'group') {
+            await loadSidePanel(key, val, push = false);
+        } else if (key == 'session_id') {
+            await loadSession(key, val, push = false);
         } else if (key == 'grid_id') {
-            await loadReport(key, val, push = false)
+            await loadReport(key, val, push = false);
         }
     }
 }
@@ -229,15 +223,25 @@ function checkState() {
     console.log(currentState)
 }
 
-async function loadSidePanel(requestfield = null, id = null, push = true) {
-    const loadInto = { 'group': 'sidebarSessions', 'session_id': 'sidebarGrids' }
+async function loadSidePanel(requestfield = null, val = null, push = true) {
     var loadinto = 'sidebarGroups'
     var url = "/api/sidepanel/"
     var params = []
     if (requestfield !== null) {
-        params.push(`${requestfield}=${id}`)
-        currentState[requestfield] = id
-        loadinto = loadInto[requestfield]
+        params.push(`${requestfield}=${val}`)
+        currentState[requestfield] = val
+        loadinto = 'sidebarSessions'
+        if (currentState[requestfield] && currentState[requestfield] != val) {
+            console.log('Resetting hole and square state')
+            delete currentState['grid_id']
+            delete currentState['tab']
+            delete currentState['hole']
+            delete currentState['square']
+            delete currentState['squareMethod']
+            delete currentState['squareDisplayType']
+            delete currentState['atlasMethod']
+            delete currentState['atlasDisplayType']
+        }
     }
     if (currentState['own_sessions'] !== undefined) {
         params.push(`own_sessions=${currentState['own_sessions']}`)
@@ -294,13 +298,64 @@ function adjustThirdSection() {
     }
 }
 
+async function loadSession(requestfield, val, push = true) {
+    var sidepanel_url = "/api/sidepanel/"
+    var session_url = `/api/sessionrun/?session_id=${val}`
+    var params = [`${requestfield}=${val}`]
+    for (const v of (currentState['sample_type_tag'] || [])) { params.push(`sample_type_tag=${v}`) }
+    for (const v of (currentState['project_tag'] || [])) { params.push(`project_tag=${v}`) }
+    if (params.length > 0) {
+        sidepanel_url += '?' + params.join('&')
+    }
+
+    console.log(sidepanel_url, session_url, push);
+    const [mainHtml, gridsHtml] = await Promise.all([
+        fetchAsync(session_url, message=`Loading ${requestfield}.`),
+        fetchAsync(sidepanel_url, message=`Loading grid panel.`),
+    ]);
+
+    if (sessionSocket) { sessionSocket.disconnect(); sessionSocket = null; }
+    if (currentState.session_id) {
+        console.log('Resetting hole and square state')
+        delete currentState['grid_id']
+        delete currentState['tab']
+        delete currentState['hole']
+        delete currentState['square']
+        delete currentState['squareMethod']
+        delete currentState['squareDisplayType']
+        delete currentState['atlasMethod']
+        delete currentState['atlasDisplayType']
+    }
+
+    
+    var isNotFound = typeof mainHtml === 'string' && mainHtml.indexOf('data-report-not-found') !== -1;
+    if (isNotFound) {
+        delete currentState[requestfield]
+        $(`#main`).html(mainHtml)
+        if (push) { pushState(); selected(); }
+        return;
+    }
+
+    currentState[requestfield] = val
+    $(`#sidebarGrids`).html(gridsHtml)
+    $(`#main`).html(mainHtml)
+    if (push) { pushState(); selected(); }
+    adjustThirdSection()
+    // initBootstrapWidgets(document.getElementById('sessionBar')); 
+    htmx.process(htmx.find(`#main`))
+
+    sessionSocket = createSessionSocket(val, {
+        onMessage: function (event) {
+            showNotification(event);
+        },
+    });
+    sessionSocket.connect();
+    console.log(`Web sockets for session updates was created!`)
+}
+
 async function loadReport(requestfield = null, id = null, push = true) {
     console.log(`Loading report for grid: ${requestfield}, ${id}, ${push}`)
-    var url = `/api/report/?grid_id=${id}`
-    console.log(url)
-    var report = await fetchAsync(url,message=`Loading report for grid ${id}`)
-    var isNotFound = typeof report === 'string' && report.indexOf('data-report-not-found') !== -1;
-
+    
     console.log('Previous grid:', currentState.grid_id)
     if (currentState.grid_id && currentState.grid_id != id) {
         console.log('Resetting hole and square state')
@@ -312,31 +367,45 @@ async function loadReport(requestfield = null, id = null, push = true) {
         delete currentState['atlasDisplayType']
     }
 
-    currentState[requestfield] = id
-    if (push) {
-        console.log('Pushing state')
-        pushState()
-        selected()
-    }
-    $(`#main`).html(report)
-    if (isNotFound) {
-        return;
+    const sessionItem = document.getElementById('tab-btn-session').closest('li');
+    const panes = document.getElementById('workspaceContent');
+
+    if (!document.querySelector(`[data-tab="${id}"]`)) {
+        var url = `/api/report/?grid_id=${id}`
+        console.log(url)
+        var report = await fetchAsync(url,message=`Loading report for grid ${id}`)
+        if (typeof report === 'string' && report.indexOf('data-report-not-found') !== -1) return ;
+
+        const title = document.querySelector(`[data-grid-id="${id}"]`)?.textContent.trim() ?? `Grid ${id}`;
+        sessionItem.insertAdjacentHTML('afterend', `
+        <li class="nav-item">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#pane-${id}"
+                    data-tab="${id}" type="button">${title}
+            <span class="ms-2 btn-close-tab" data-close="${id}">&times;</span>
+            </button>
+        </li>`);
+        panes.insertAdjacentHTML('beforeend',
+        `<div class="tab-pane fade report-pane" id="pane-${id}"><div class="text-muted">Loading…</div></div>`);
+        $(`#pane-${id}`).html(report)
+
+        if (typeof csrftoken === 'undefined') {
+            await Promise.all([$.getScript(reportscript), $.getScript(websocketscript)]);
+        }
+        currentState['tab'] = id
+        currentState[requestfield] = id
+        if (push) { pushState(); selected(); }
+
+        await reportMain()
+        websocketMain()
+        console.trace('htmx.process called here')
+        htmx.process(htmx.find(`#pane-${id}`))
+    } else {
+        currentState['tab'] = id
+        currentState[requestfield] = id
+        if (push) { pushState(); selected(); }
     }
     
-    if (typeof csrftoken == 'undefined') {
-        console.log('loading script', reportscript, typeof csrftoken)
-        $.getScript(reportscript);
-        $.getScript(websocketscript);
-        while (typeof csrftoken == 'undefined') {
-            console.log('loading script', typeof csrftoken)
-            await new Promise(r => setTimeout(r, 500));
-        }
-    }
-
-    // await reportMain()
-    websocketMain()
-    console.trace('htmx.process called here')
-    htmx.process(htmx.find('#main'))
+    bootstrap.Tab.getOrCreateInstance(document.querySelector(`[data-tab="${id}"]`)).show();
 }
 
 // placeholder for no executed function

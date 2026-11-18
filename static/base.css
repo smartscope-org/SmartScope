@@ -300,3 +300,32 @@ body{
     background-color: rgba(0, 0, 0, 0.15);
     color: #212529;
 }
+
+#clearAlerts {
+    padding: .1rem .4rem;
+    font-size: .9rem;
+    line-height: 1.4;
+    background: transparent;
+    border-color: transparent;
+    color: #6c757d;
+    opacity: .25;
+    transition: opacity .2s, background-color .2s;
+}
+#loadingMessagesContainer:hover #clearAlerts,
+#clearAlerts:focus-visible {
+    opacity: 1;
+    background: #f8f9fa;
+    border-color: #dee2e6;
+}
+
+/* hide it completely when there are no alerts */
+#loadingMessagesContainer:has(#loadingMessages:empty) #clearAlerts {
+    display: none;
+}
+#loadingMessagesContainer {
+    pointer-events: none;            /* the wrapper itself no longer blocks clicks */
+}
+#loadingMessagesContainer .alert,
+#loadingMessagesContainer #clearAlerts {
+    pointer-events: auto;            /* alerts and the clear button stay clickable */
+}

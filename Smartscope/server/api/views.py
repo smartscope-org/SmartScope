@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework import permissions
 from rest_framework.renderers import TemplateHTMLRenderer
 
+from Smartscope.server.api.permissions import HasGroupPermission
 from Smartscope.lib.image.smartscope_storage import SmartscopeStorage
 from Smartscope.server.frontend.forms import *
 from Smartscope.server.lib.worker_jobs import send_to_worker
@@ -216,6 +217,7 @@ class SidePanel(APIView):
             items.sort(key=lambda x: x.creation_time, reverse=True)
             nextsection = 'sidebarGrids'
             field = 'session_id'
+            self.jsfunction = "loadSession"
 
         if session is not None:
 
@@ -262,10 +264,27 @@ class SidePanel(APIView):
         return Response(dict(items=items, nextsection=nextsection, field=field, jsfunction=self.jsfunction))
 
 
+class SessionRun(APIView):
+    permission_classes = [permissions.IsAuthenticated, HasGroupPermission]
+    renderer_classes = [TemplateHTMLRenderer]
+    template_name = 'autoscreenViewer/session_page.html'
+
+    def get(self, request):
+        session_id = request.query_params.get('session_id')
+        try:
+            session = ScreeningSession.objects.get(pk=session_id)
+        except:
+            return Response(
+                {"not_found": True, "message": "Sesion not found."},
+                template_name='session_not_found.html',
+            )
+        return Response({'session': session, 'useMicroscope': settings.USE_MICROSCOPE})
+
+
 class ReportPanel(APIView):
     permission_classes = [permissions.IsAuthenticated]
     renderer_classes = [TemplateHTMLRenderer]
-    template_name = 'autoscreenViewer/session_page.html'
+    template_name = 'report.html'
 
     def get(self, request):
         # smartscopeServerLog.info(request.query_params)

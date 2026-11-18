@@ -1115,7 +1115,7 @@ function updateData(data) {
             populateReportHead(data.fullmeta)
             return
         } else if (data.fullmeta.atlas[Object.keys(data.fullmeta.atlas)[0]].status == 'completed') {
-            // reportMain()
+            reportMain()
             return
         }
     }
