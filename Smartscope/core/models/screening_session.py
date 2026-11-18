@@ -112,6 +112,13 @@ class ScreeningSession(BaseModel):
             .exclude(status='complete').first()
 
     @property
+    def collection_mode(self):
+        if self.autoloadergrid_set.filter(collection_mode="collection").exists():
+            return "collection"
+        else:
+            return "screening"
+
+    @property
     def setupFile(self):
         return Path(settings.TEMPDIR, f'{self.microscope_id.microscope_id}.setup')
     
