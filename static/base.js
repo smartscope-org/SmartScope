@@ -37,7 +37,8 @@ async function loadSidePanelState() {
         } else if (key == 'session_id') {
             await loadSession(key, val, push = false);
         } else if (key == 'grid_id') {
-            await loadReport(key, val, push = false);
+            const wantGrid = currentState.tab !== 'session';
+            await loadReport(key, val, push = false, wantGrid);
         }
     }
 }
@@ -315,7 +316,7 @@ async function loadSession(requestfield, val, push = true) {
     ]);
 
     if (sessionSocket) { sessionSocket.disconnect(); sessionSocket = null; }
-    if (currentState.session_id) {
+    if (currentState.session_id && currentState.session_id != val) {
         console.log('Resetting hole and square state')
         delete currentState['grid_id']
         delete currentState['tab']
@@ -353,7 +354,7 @@ async function loadSession(requestfield, val, push = true) {
     console.log(`Web sockets for session updates was created!`)
 }
 
-async function loadReport(requestfield = null, id = null, push = true) {
+async function loadReport(requestfield = null, id = null, push = true, activate = true) {
     console.log(`Loading report for grid: ${requestfield}, ${id}, ${push}`)
     
     console.log('Previous grid:', currentState.grid_id)
@@ -366,46 +367,48 @@ async function loadReport(requestfield = null, id = null, push = true) {
         delete currentState['atlasMethod']
         delete currentState['atlasDisplayType']
     }
-
+    const sessionBtn = document.getElementById('tab-btn-session');
+    if (!sessionBtn) return;
     const sessionItem = document.getElementById('tab-btn-session').closest('li');
     const panes = document.getElementById('workspaceContent');
 
-    if (!document.querySelector(`[data-tab="${id}"]`)) {
+    if (!currentState.grid_id || currentState.grid_id != id || !document.querySelector(`[data-tab="${id}"]`)) {
         var url = `/api/report/?grid_id=${id}`
         console.log(url)
         var report = await fetchAsync(url,message=`Loading report for grid ${id}`)
         if (typeof report === 'string' && report.indexOf('data-report-not-found') !== -1) return ;
 
         const title = document.querySelector(`[data-grid-id="${id}"]`)?.textContent.trim() ?? `Grid ${id}`;
-        sessionItem.insertAdjacentHTML('afterend', `
-        <li class="nav-item">
-            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#pane-${id}"
-                    data-tab="${id}" type="button">${title}
-            <span class="ms-2 btn-close-tab" data-close="${id}">&times;</span>
-            </button>
-        </li>`);
-        panes.insertAdjacentHTML('beforeend',
-        `<div class="tab-pane fade report-pane" id="pane-${id}"><div class="text-muted">Loading…</div></div>`);
-        $(`#pane-${id}`).html(report)
+        if (!document.querySelector(`[data-tab="grid"]`)) {
+            sessionItem.insertAdjacentHTML('afterend', `
+            <li class="nav-item">
+                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#pane-grid"
+                        data-tab="grid" type="button"><span class="tab-title">${title}</span>
+                </button>
+            </li>`);
+            panes.insertAdjacentHTML('beforeend',
+            `<div class="tab-pane fade report-pane" id="pane-grid"><div class="text-muted">Loading…</div></div>`);
+        } else {
+            document.querySelector('[data-tab="grid"] .tab-title').textContent = title;
+        }
+        
+        $(`#pane-grid`).empty().html(report)
 
         if (typeof csrftoken === 'undefined') {
             await Promise.all([$.getScript(reportscript), $.getScript(websocketscript)]);
         }
-        currentState['tab'] = id
+        currentState['tab'] = 'grid'
         currentState[requestfield] = id
         if (push) { pushState(); selected(); }
 
         await reportMain()
         websocketMain()
         console.trace('htmx.process called here')
-        htmx.process(htmx.find(`#pane-${id}`))
-    } else {
-        currentState['tab'] = id
-        currentState[requestfield] = id
-        if (push) { pushState(); selected(); }
+        htmx.process(htmx.find(`#pane-grid`))
     }
-    
-    bootstrap.Tab.getOrCreateInstance(document.querySelector(`[data-tab="${id}"]`)).show();
+    if (activate) {
+        bootstrap.Tab.getOrCreateInstance(document.querySelector(`[data-tab="grid"]`)).show();
+    }
 }
 
 // placeholder for no executed function

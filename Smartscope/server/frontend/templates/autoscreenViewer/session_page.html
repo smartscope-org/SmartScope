@@ -74,7 +74,41 @@
             <div class="tab-pane fade show active" id="tab-session" role="tabpanel">
                 <div class="session-view">
                     <div class="session-status">
-                        <!-- session status goes here -->
+                        <div class="d-flex flex-nowrap align-items-start gap-2 px-2 py-2">
+                            <!-- Card 1: Session Activities -->
+                            <div class="card flex-grow-1" style="min-width: 0;">
+                                <div class="card-header">Session Activities</div>
+                                <div class="card-body overflow-x-auto">
+                                    <ol class="activity-timeline list-unstyled d-flex mb-0">
+                                        {% for a in activities %}
+                                        <li class="activity-node{% if forloop.last %} is-current{% endif %}">
+                                            <span class="activity-dot"><i class="bi bi-clock"></i></span>
+                                            <div class="activity-label">{{ a.name }}</div>
+                                            <div class="activity-time text-body-secondary">{{ a.time }}</div>
+                                        </li>
+                                        {% empty %}
+                                        <li class="text-body-secondary">No activities yet</li>
+                                        {% endfor %}
+                                    </ol>
+                                </div>
+                            </div>
+
+                            <!-- Card 2: Data Management -->
+                            <div class="card flex-shrink-0" style="width: 280px;">
+                                <div class="card-header text">Data Management</div>
+                                <div class="card-body p-2">
+                                    <p class="mb-2 px-1">Created by: {{ session.user.username }}</p>
+                                    <div class="d-flex gap-2 px-1">
+                                        <button id="downloadSessionBtn" type="button" class="btn btn-sm btn-outline-primary">
+                                            <i class="bi bi-download me-1"></i>Download
+                                        </button>
+                                        <button id="deleteSessionBtn" type="button" class="btn btn-sm btn-outline-danger">
+                                            <i class="bi bi-trash me-1"></i>Delete
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     <div class="log-dock" data-bs-theme="dark">
                         <div class="log-dock-handle" title="Drag to resize"></div>
@@ -331,6 +365,14 @@
         };
         handle.addEventListener('pointermove', move);
         handle.addEventListener('pointerup', up);
+    });
+    document.addEventListener('shown.bs.tab', e => {
+        const t = e.target.dataset.tab;                           // log-dock tabs have no data-tab: ignored
+        console.log("current active tab", t)
+        if ((t === 'session' || t === 'grid') && t !== currentState.tab) {
+            currentState.tab = t;
+            pushState();
+        }
     });
 
     (function () {
