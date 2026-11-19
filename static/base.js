@@ -397,7 +397,9 @@ async function loadReport(requestfield = null, id = null, push = true, activate 
         if (typeof csrftoken === 'undefined') {
             await Promise.all([$.getScript(reportscript), $.getScript(websocketscript)]);
         }
-        currentState['tab'] = 'grid'
+        if (activate) {
+            currentState['tab'] = 'grid';
+        }
         currentState[requestfield] = id
         if (push) { pushState(); selected(); }
 

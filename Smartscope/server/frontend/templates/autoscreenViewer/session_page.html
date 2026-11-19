@@ -247,12 +247,29 @@
         border-bottom-right-radius: .4rem;
     }
     .log-dock-handle {
+        position: relative;
         height: 4px;
         cursor: ns-resize;
         touch-action: none;              /* needed for pointer dragging on touch screens */
         background: #444;
         border-top: 1px solid #555;
     }
+    .log-dock-handle::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 24px;                          /* 3 dots x 8px spacing */
+        height: 4px;
+        transform: translate(-50%, -50%);
+        background: radial-gradient(circle, #adb5bd 1.5px, transparent 2px) 0 0 / 8px 4px repeat-x;
+        pointer-events: none;                 /* drags still start on the handle itself */
+        transition: opacity .15s;
+        opacity: .7;
+    }
+    .log-dock-handle:hover::after,
+    .log-dock-handle.dragging::after { opacity: 1; }
+
     .log-dock-handle:hover,
     .log-dock-handle.dragging { background: #6c757d; }
 

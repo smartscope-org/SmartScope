@@ -87,6 +87,17 @@
     margin: 4px 8px;
 }
 
+#sidebar-resizer {
+    flex: 0 0 auto;
+    width: 4px;
+    cursor: col-resize;
+    background:
+        radial-gradient(circle, #7e8389 1.5px, transparent 2px) 50% calc(50% - 8px) / 4px 4px no-repeat,
+        radial-gradient(circle, #7e8389 1.5px, transparent 2px) 50% 50%             / 4px 4px no-repeat,
+        radial-gradient(circle, #7e8389 1.5px, transparent 2px) 50% calc(50% + 8px) / 4px 4px no-repeat,
+        #444;
+}
+
 #sidebarGroups::-webkit-scrollbar-track,
 #sidebarSessions::-webkit-scrollbar-track,
 #sidebarGrids::-webkit-scrollbar-track {
