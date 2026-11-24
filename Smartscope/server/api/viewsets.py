@@ -306,8 +306,7 @@ class ScreeningSessionsViewSet(viewsets.ModelViewSet, GeneralActionsMixin,):
     def run_session(self, request, **kwargs):
         self.object = self.get_object()
         data = request.data
-        screening_mode_value = data.get('screening_mode', 'false') if data.get('screening_mode', 'false') else 'false'
-        screening_mode = str(screening_mode_value).lower() in ['true', '1']
+        screening_mode = str(data.get('screening_mode', 'false')).lower() in ['true', '1']
 
         if 'start' in data.keys() and not viewer_only(request.user):
             process_init = process = self.object.process_set.first()
@@ -398,37 +397,37 @@ class ScreeningSessionsViewSet(viewsets.ModelViewSet, GeneralActionsMixin,):
             out, err = send_to_worker(self.object.microscope_id.worker_hostname, self.object.microscope_id.executable,
                                       arguments=['continue_run', data['continue'], str(self.object.directory)], communicate=True)
             out = out.decode("utf-8").strip().split('\n')[-1]
-            broadcast_session_status(self.object.session_id, 'signal_received', 'pause')
+            broadcast_session_status(self.object.session_id, 'signal_received', 'pause', timezone.now())
             return Response(json.loads(out))
 
-    @ action(detail=True, methods=['get'])
-    def get_logs(self, request, **kwargs):
-        self.object = self.get_object()
-        logger.info('Fetching logs')
-        # check_output, err = send_to_worker(self.object.microscope_id. worker_hostname,
-                                        #    self.object.microscope_id.executable, arguments=['check_pause', self.object.microscope_id.pk, self.object.session_id], communicate=True)
-        # logger.debug(f'Check pause output: {check_output}')
-        # check_output = json.loads(check_output.decode("utf-8").strip().split('\n')[-1])
-        check_output = check_pause(self.object.microscope_id.pk, self.object.session_id)
-        disk_status = disk_space(settings.AUTOSCREENDIR)
-        out = read_file(self.object.directory, 'run.out', start_line=-100)
-        proc = read_file(self.object.directory, 'proc.out', start_line=-100)
-        # queue = read_file(self.object.directory, 'queue.txt')
+    # @ action(detail=True, methods=['get'])
+    # def get_logs(self, request, **kwargs):
+    #     self.object = self.get_object()
+    #     logger.info('Fetching logs')
+    #     # check_output, err = send_to_worker(self.object.microscope_id. worker_hostname,
+    #                                     #    self.object.microscope_id.executable, arguments=['check_pause', self.object.microscope_id.pk, self.object.session_id], communicate=True)
+    #     # logger.debug(f'Check pause output: {check_output}')
+    #     # check_output = json.loads(check_output.decode("utf-8").strip().split('\n')[-1])
+    #     check_output = check_pause(self.object.microscope_id.pk, self.object.session_id)
+    #     disk_status = disk_space(settings.AUTOSCREENDIR)
+    #     out = read_file(self.object.directory, 'run.out', start_line=-100)
+    #     proc = read_file(self.object.directory, 'proc.out', start_line=-100)
+    #     # queue = read_file(self.object.directory, 'queue.txt')
 
-        return Response(dict(out=out, proc=proc, disk=disk_status, **check_output))
+    #     return Response(dict(out=out, proc=proc, disk=disk_status, **check_output))
 
     @ action(detail=True, methods=['post'], )
     def force_kill(self, request, **kwargs):
         self.object = self.get_object()
         logger.info('stopping')
-        broadcast_session_status(self.object.session_id, 'killed', 'update')
+        broadcast_session_status(self.object.session_id, 'killed', 'update', timezone.now())
         out, err = send_to_worker(self.object.microscope_id.worker_hostname, 'pkill', arguments=['-f', self.object.pk])
         term_time = timezone.now()
         process = self.object.process_set.first()
         process.status = 'killed'
         process.end_time = term_time
         process.save()
-        broadcast_session_status(self.object.session_id, 'stopped', 'update', term_time)
+        broadcast_session_status(self.object.session_id, 'stopped', 'update', term_time, f'PR:{process.PID}')
         return Response(dict(out=out, err=err))
 
     @ action(detail=True, methods=['post'], )

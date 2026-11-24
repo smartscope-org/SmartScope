@@ -1,6 +1,7 @@
 import logging
 import os
 import json
+from datetime import datetime
 from django.db import transaction
 from django.core.cache import cache
 from django.conf import settings
@@ -124,32 +125,37 @@ def add_single_targets(id_, *args):
 def check_pause(session_path: str):
     pause = os.path.isfile(os.path.join(session_path, '.pause'))
     paused = os.path.isfile(os.path.join(session_path, 'pause_state'))
-    is_stop_file = os.path.isfile(os.path.join(session_path, f'.stop'))
+    # is_stop_file = os.path.isfile(os.path.join(session_path, f'.stop'))
+    pause_state = dict(pause=pause, paused=paused)
 
-    return dict(pause=pause, paused=paused, is_stop_file=is_stop_file)
+    if paused:
+        mtime = os.path.getmtime(os.path.join(session_path, 'pause_state'))
+        iso_time = datetime.fromtimestamp(mtime).isoformat()
+        pause_state.update({'paused_time': iso_time})
+    return pause_state
 
 
 def session_full_state(session_id: str):
     from Smartscope.core.models import ScreeningSession
 
+    def _iso(dt):
+        return dt.isoformat() if dt else None
+
     obj = ScreeningSession.objects.get(pk=session_id)
     process = obj.process_set.first()
+    grids = list(obj.autoloadergrid_set.all().values("name", "status", "start_time", "last_update"))
     # collecting state data
-    state = {
-                'type': 'session_status', 
-                'status': None, 
-                'process_pid': None, 
-                'update_time': None, 
-                'replay': True
-            }
+    statuses = []
     if process is not None:
-        last_update_time = process.end_time if process.end_time else process.start_time
-        state.update(
-            {'status': process.status, 
-             'process_pid': process.PID, 
-             'update_time': last_update_time.isoformat()
-            }
-        )
+        statuses.append({'type': 'session_status', 'status': 'running', 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.start_time)})
+        for gr in grids:
+            if gr['start_time']:
+                statuses.append({'type': 'session_status', 'status': 'running', 'object_type': f"GR:S:{gr['name']}", 'update_time': _iso(gr['start_time'])})
+                if gr['status'] == 'complete':
+                    statuses.append(
+                        {'type': 'session_status', 'status': 'running', 'object_type': f"GR:E:{gr['name']}", 'update_time': _iso(gr['last_update'])}
+                    )
+        statuses.append({'type': 'session_status', 'status': process.status, 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.end_time)})
 
     disk_status = disk_space(settings.AUTOSCREENDIR)
     # collecting logs files
@@ -160,21 +166,21 @@ def session_full_state(session_id: str):
     proc = read_file_line(obj.directory, 'proc.out', nline=100)
     backlog.extend({'line': l, 'process_type': 'proc_out'} for l in proc)
 
-    full_state = [
-        state,
+    full_state = statuses + [
         {'type': 'log_batch', 'lines': backlog},
         {'type': 'disk_status', 'disk_usage': disk_status}
     ]
 
     # collecting pause state if session is still active
-    # if obj.isSetup:
     check_output = check_pause(str(obj.directory))
-    pause_status = 'signal_send' if check_output['paused'] else 'signal_received'
+    if check_output['paused']:
+        full_state.append(
+                {'type': 'session_pause', 'status': 'signal_send', 'update_time': check_output['paused_time']}
+        )
     pause_setup = 'pause_set' if check_output['pause'] else 'pause_unset'
-    full_state.extend([
-        {'type': 'pause_status', 'status': pause_status},
-        {'type': 'pause_conf', 'status': pause_setup}
-    ])
+    full_state.append(
+        {'type': 'session_pause_conf', 'status': pause_setup}
+    )
 
     return full_state
 

@@ -116,19 +116,19 @@ class SessionConsumer(AsyncWebsocketConsumer):
             "type": "session_status",
             "status": event["status"],
             "update_time": event["update_time"],
-            "process_pid": event["process_pid"],
-            "replay": event.get("replay", False)
+            "object_type": event["object_type"]
         }))
 
     async def session_pause(self, event):
         await self.send(text_data=json.dumps({
-            "type": "pause_status",
-            "status": event["status"]
+            "type": "session_pause",
+            "status": event["status"],
+            "update_time": event["update_time"]
         }))
 
     async def session_pause_conf(self, event):
         await self.send(text_data=json.dumps({
-            "type": "pause_conf",
+            "type": "session_pause_conf",
             "status": event["status"]
         }))
 

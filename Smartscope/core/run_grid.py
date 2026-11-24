@@ -99,6 +99,7 @@ def run_grid(
 
     SELECTION_STRATEGY = TARGET_SELECTION_STRATEGIES['original']
     NAVIGATION_STRATEGY = NAVIGATION_STRATEGIES['original']
+    broadcast_session_status(session_id, "running", 'update', timezone.now(), f'GR:S:{grid.name}')
     # run acquisition
     if atlas.status == status.QUEUED or atlas.status == status.STARTED:
         atlas = update(atlas, status=status.STARTED)
@@ -267,7 +268,7 @@ def run_grid(
                 paused = os.path.join(str(session.directory), '.pause_state')
                 open(paused, 'w').close()
                 update(grid, status=GridStatus.PAUSED)
-                broadcast_session_status(session_id, 'signal_send', 'pause')
+                broadcast_session_status(session_id, 'signal_send', 'pause', timezone.now())
                 logger.info('SerialEM is paused')
                 while os.path.isfile(paused):
                     sys.stdout.flush()
@@ -293,7 +294,9 @@ def run_grid(
         update(grid, status=GridStatus.COMPLETED)
         logger.info('Grid finished')
         scope.unload_grid()
-        update(grid, unloading_time=timezone.now())
+        grid_term_time = timezone.now()
+        update(grid, unloading_time=grid_term_time)
+        broadcast_session_status(session_id, "running", 'update', grid_term_time, f'GR:E:{grid.name}')
         return 'finished'
 
 # class TargetPriority(Enum):
@@ -335,7 +338,7 @@ def clear_stop_file(session_path: str) -> bool:
 
 def check_stop_flag(session_path: str, session_id: str):
     if clear_stop_file(session_path):
-        broadcast_session_status(session_id, 'killed', 'update')
+        broadcast_session_status(session_id, 'killed', 'update', timezone.now())
         raise KeyboardInterrupt()
 
 

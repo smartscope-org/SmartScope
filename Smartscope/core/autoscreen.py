@@ -41,7 +41,7 @@ def autoscreen(session_id:str, screening_mode: bool=False, skip_loading: bool=Fa
         """)
         sys.exit(0)
     write_sessionLock(session, microscope_model.lockFile)
-    broadcast_session_status(session_id, process.status, 'update', process.start_time, process.PID)
+    broadcast_session_status(session_id, process.status, 'update', process.start_time, f'PR:{process.PID}')
 
     try:
         # grids = list(session.autoloadergrid_set.all().order_by('position'))
@@ -85,7 +85,7 @@ def autoscreen(session_id:str, screening_mode: bool=False, skip_loading: bool=Fa
     finally:
         os.remove(microscope_model.lockFile)
         term_time = timezone.now()
-        broadcast_session_status(session_id, status, 'update', term_time)
+        broadcast_session_status(session_id, status, 'update', term_time, f'PR:{process.PID}')
         close_old_connections()
         update(process, status=status, end_time=term_time)
         logger.info('Done.')
