@@ -4,6 +4,7 @@ import subprocess as sub
 import psutil
 from datetime import datetime
 import logging
+from urllib.parse import urlencode
 import plotly.graph_objs as go
 
 
@@ -67,6 +68,7 @@ class AutoScreenViewer(LoginRequiredMixin, TemplateView):
     template_name = "autoscreenViewer/auto_screen_viewer.html"
     login_url = '/login'
     redirect_field_name = 'redirect_to'
+
     def get_context_data(self, **kwargs):
           context = super().get_context_data(**kwargs)
           from Smartscope.core.models.tags import SampleTypeTag, ProjectTag
@@ -149,35 +151,30 @@ class AutoScreenSetup(LoginRequiredMixin, TemplateView):
                             if preprocessing_pipeline_id != '':
                                 save_json_from_cache(preprocessing_pipeline_id, grid.directory,'preprocessing')
 
-                return redirect(f'../session/{session.session_id}')
+                sess_params = urlencode({'group': session.group.id, 'tab': 'session', 'session_id': session.session_id})
+                return redirect(f"{reverse('browser')}?{sess_params}")
 
         context = self.get_context_data(form_general=form_general, form_params=form_params, form_preprocess=form_preprocess)
         return render(request, self.template_name, context)
 
 
 class AutoScreenRun(LoginRequiredMixin, TemplateView):
-    template_name = "autoscreenViewer/run_session.html"
+    template_name = "autoscreenViewer/auto_screen_viewer.html"
     login_url = '/login'
     redirect_field_name = 'redirect_to'
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        alive = False
-        to_reload = False
         if 'session_id' in kwargs:
             self.session = ScreeningSession.objects.get(session_id=kwargs['session_id'])
-            self.working_dir = self.session.directory
             context['session'] = self.session
             try:
                 process = Process.objects.get(session_id=self.session.session_id)
-                if process.status == 'Running':
-                    alive, to_reload = self.check_status(process)
             except Process.DoesNotExist:
                 process = None
 
-            context['process'] = process
-            context['alive'] = alive
-            context['reload'] = to_reload
+        context['process'] = process
+
 
         sessions = ScreeningSession.objects.all().order_by('-date')[:10]
         context['sessions'] = sessions

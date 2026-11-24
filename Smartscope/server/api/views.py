@@ -273,12 +273,16 @@ class SessionRun(APIView):
         session_id = request.query_params.get('session_id')
         try:
             session = ScreeningSession.objects.get(pk=session_id)
-        except:
+            try:
+                process = Process.objects.get(session_id=session.session_id)
+            except Process.DoesNotExist:
+                process = None
+        except ScreeningSession.DoesNotExist:
             return Response(
                 {"not_found": True, "message": "Sesion not found."},
                 template_name='session_not_found.html',
             )
-        return Response({'session': session, 'useMicroscope': settings.USE_MICROSCOPE})
+        return Response({'session': session, 'process': process, 'useMicroscope': settings.USE_MICROSCOPE})
 
 
 class ReportPanel(APIView):
