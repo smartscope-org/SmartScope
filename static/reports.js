@@ -746,8 +746,9 @@ async function reportMain() {
     populateReportHead(fullmeta)
     // renderCounts()
     if (fullmeta.status != null) {
-        console.log(fullmeta.atlas[Object.keys(fullmeta.atlas)[0]].status)
-        if (fullmeta.atlas[Object.keys(fullmeta.atlas)[0]].status == 'completed') {
+        const firstAtlas = Object.values(fullmeta.atlas ?? {})[0];     // undefined if no atlas entries yet
+        console.log(firstAtlas?.status)
+        if (firstAtlas?.status == 'completed') {
             await loadAtlas(metaonly = false, display_type = currentState['atlasDisplayType'] || null, method = currentState['atlasMethod'] || null);
             if (![null, undefined].includes(currentState.square)) {
                 await loadSquare(currentState.square, metaonly = false, display_type = currentState['squareDisplayType'] || null, method = currentState['squareMethod'] || null)

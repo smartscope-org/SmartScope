@@ -65,7 +65,7 @@
     function sessionLinkRenderer(params) {
         if (!params.value) return "";
         var data = params.data;
-        var url = `/smartscope/browse/?group=${data.group_id}&session_id=${data.session_id}&grid_id=${data.grid_id}`;
+        var url = `/smartscope/browse/?group=${data.group_id}&session_id=${data.session_id}&`;
         return `<a href="${url}" target="_blank">${params.value}</a>`;
     }
 
@@ -98,18 +98,6 @@
         });
 
         return container;
-    }
-
-    function getCsrfToken() {
-        var name = "csrftoken";
-        var cookies = document.cookie.split(";");
-        for (var c of cookies) {
-            c = c.trim();
-            if (c.startsWith(name + "=")) {
-                return decodeURIComponent(c.substring(name.length + 1));
-            }
-        }
-        return "";
     }
 
     // Throws on 401/403 after redirecting to login; otherwise returns the response.
