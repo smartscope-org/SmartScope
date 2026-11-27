@@ -124,12 +124,12 @@ def add_single_targets(id_, *args):
 
 def check_pause(session_path: str):
     pause = os.path.isfile(os.path.join(session_path, '.pause'))
-    paused = os.path.isfile(os.path.join(session_path, 'pause_state'))
+    paused = os.path.isfile(os.path.join(session_path, '.pause_state'))
     # is_stop_file = os.path.isfile(os.path.join(session_path, f'.stop'))
     pause_state = dict(pause=pause, paused=paused)
 
     if paused:
-        mtime = os.path.getmtime(os.path.join(session_path, 'pause_state'))
+        mtime = os.path.getmtime(os.path.join(session_path, '.pause_state'))
         iso_time = datetime.fromtimestamp(mtime).isoformat()
         pause_state.update({'paused_time': iso_time})
     return pause_state
@@ -145,7 +145,9 @@ def session_full_state(session_id: str):
     process = obj.process_set.first()
     grids = list(obj.autoloadergrid_set.all().values("name", "status", "start_time", "last_update"))
     # collecting state data
-    statuses = []
+    statuses = [
+        {'type': 'session_status', 'status': 'configured', 'object_type': None, 'update_time': _iso(obj.creation_time)}
+    ]
     if process is not None:
         statuses.append({'type': 'session_status', 'status': 'running', 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.start_time)})
         for gr in grids:
@@ -155,7 +157,8 @@ def session_full_state(session_id: str):
                     statuses.append(
                         {'type': 'session_status', 'status': 'running', 'object_type': f"GR:E:{gr['name']}", 'update_time': _iso(gr['last_update'])}
                     )
-        statuses.append({'type': 'session_status', 'status': process.status, 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.end_time)})
+        if process.status != 'running':
+            statuses.append({'type': 'session_status', 'status': process.status, 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.end_time)})
 
     disk_status = disk_space(settings.AUTOSCREENDIR)
     # collecting logs files

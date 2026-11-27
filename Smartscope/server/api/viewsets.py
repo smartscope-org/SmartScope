@@ -421,7 +421,8 @@ class ScreeningSessionsViewSet(viewsets.ModelViewSet, GeneralActionsMixin,):
         self.object = self.get_object()
         logger.info('stopping')
         broadcast_session_status(self.object.session_id, 'killed', 'update', timezone.now())
-        out, err = send_to_worker(self.object.microscope_id.worker_hostname, 'pkill', arguments=['-f', self.object.pk])
+        out, err = send_to_worker(self.object.microscope_id.worker_hostname, 'pkill', 
+                                  arguments=['-f', self.object.pk], communicate=True)
         term_time = timezone.now()
         process = self.object.process_set.first()
         process.status = 'killed'
