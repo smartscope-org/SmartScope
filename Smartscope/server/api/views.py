@@ -1,3 +1,4 @@
+from urllib.parse import urlencode
 from django.http import HttpResponse
 from django.conf import settings
 from django.contrib.auth.models import User, Group
@@ -273,16 +274,16 @@ class SessionRun(APIView):
         session_id = request.query_params.get('session_id')
         try:
             session = ScreeningSession.objects.get(pk=session_id)
-            try:
-                process = Process.objects.get(session_id=session.session_id)
-            except Process.DoesNotExist:
-                process = None
+            cur_session = session.microscope_id.currentSession
+            cur_session_url = None
+            if cur_session and cur_session.pk != session.pk:            
+                cur_session_url = session_url(cur_session)
         except ScreeningSession.DoesNotExist:
             return Response(
                 {"not_found": True, "message": "Sesion not found."},
                 template_name='session_not_found.html',
             )
-        return Response({'session': session, 'process': process, 'useMicroscope': settings.USE_MICROSCOPE})
+        return Response({'session': session, 'cur_session_url': cur_session_url, 'useMicroscope': settings.USE_MICROSCOPE})
 
 
 class ReportPanel(APIView):
@@ -359,3 +360,8 @@ class ProtocolView(APIView):
         logger.debug('Reloading plugins')
         reload_protocols()
         return self.get(request, 'Protocols reloaded')
+
+
+def session_url(session):
+    params = {'tab': 'session', 'session_id': session.session_id, 'group': session.group.id}
+    return f"{reverse('browser')}?{urlencode(params)}"
