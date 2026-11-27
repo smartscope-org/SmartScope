@@ -20,26 +20,7 @@
  * reconnect attempts and close cleanly.
  */
 
-const TERMINAL_STATUSES = ['complete', 'error', 'finished', 'stopped'];
-
-const PAUSE_CONF_TEXT = {
-    'pause_set': 'Pause between grids is set',
-    'pause_unset': 'Pause between grids unset',
-};
-
-const PAUSE_STATUS_TEXT = {
-    'signal_send': 'Pause between grids signal received',
-    'signal_received': 'Pause between grids signal resolved',
-};
-
-const SESSION_STATUS_TEXT = {
-    'running': 'Session is running',
-    'complete': 'Session is complete',
-    'finished': 'Session is complete', // alternative status from frontend 
-    'error': 'Error in grid aquisition',
-    'stopped': 'Session was stopped',
-    'killed': 'Session was killed',
-};
+const TERMINAL_STATUSES = ['complete', 'error', 'finished', 'stopped', 'killed'];
 
 function createSessionSocket(sessionId, options = {}) {
     const {

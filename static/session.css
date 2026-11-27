@@ -1,0 +1,173 @@
+.workspace-tabs .nav-link {
+    margin-top: 2px;
+    height: 24px;
+    padding: 0px 16px 0px 16px;
+    font-size: 0.9rem;
+    font-weight: 400;
+}
+.nav-tabs.workspace-tabs {
+    background-color: #d3d2d2;
+    --bs-nav-tabs-border-color: transparent;
+    --bs-nav-tabs-link-hover-border-color: transparent;
+    --bs-nav-tabs-link-active-border-color: transparent;
+    --bs-nav-link-color: #212529;                 /* inactive text */
+    --bs-nav-link-hover-color: #212529;
+    --bs-nav-tabs-link-active-color: #212529;     /* active text = inactive text */
+    --bs-nav-tabs-link-active-bg: rgb(247 247 247);
+    border-bottom: 0;
+}
+.activity-node {
+    position: relative;
+    display: grid;
+    grid-template-columns: 26px 1fr auto;       /* dot | text */
+    column-gap: .75rem;
+    align-items: center;
+    padding-bottom: 1rem;                  /* space between nodes; the line fills it */
+}
+.activity-node:last-child { padding-bottom: 0; }
+
+/* vertical line from under this node's dot down to the next node */
+.activity-node:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    left: 12px;                            /* centre of the 26px dot, minus half the line width */
+    top: 26px;
+    bottom: 0;
+    width: 2px;
+    background: var(--bs-border-color);
+}
+
+.activity-dot {               
+    align-self: start;              /* dot spans the label and time rows */
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--bs-body-bg);
+    border: 2px solid var(--bs-border-color);
+    color: var(--bs-secondary-color);
+    font-size: .8rem;
+}
+.activity-node.is-current .activity-dot {
+    border-color: var(--bs-primary);
+    color: var(--bs-primary);
+}
+
+.activity-label { grid-column: 2; font-size: .85rem; line-height: 1.3; }
+.activity-time  { grid-column: 3; font-size: .75rem; white-space: nowrap; }
+
+
+.log-dock .nav-tabs {
+    border-bottom: 1px solid #444444;
+}
+.log-dock .nav-link {
+    height: 28px;
+    font-size: 0.9rem;
+    font-weight: 400;
+}
+
+.log-dock .nav-tabs .nav-link {
+    color: #ced4da;
+    padding-top: 3px;
+    border: 1px solid transparent;
+    padding-right: 2rem; 
+}
+.log-dock .nav-tabs .nav-link:hover,
+.log-dock .nav-tabs .nav-link:focus {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ced4da;
+} 
+.log-dock .nav-tabs .nav-link.active {
+    color: #ced4da;
+    background: #212529;
+    border-color: #444444 #444444 #212529;
+}
+/* log viewers fill the pane and scroll internally */
+.log-viewer {
+    height: 100%;
+    overflow-y: auto;
+    background: #212529;
+    color: #c8c8c8;
+    border-left: 1px solid #444;
+    padding: .4rem .6rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .85rem;
+    white-space: pre-wrap;
+}
+.log-viewer::-webkit-scrollbar { width: 6px; }
+.log-viewer::-webkit-scrollbar-track { background: transparent; border-radius: 4px; }
+.log-viewer::-webkit-scrollbar-thumb { background: #eee; border-radius: 4px; }
+.log-viewer::-webkit-scrollbar-thumb:hover { background: var(--bs-secondary); }
+
+.log-dock .tab-download {                   
+    position: absolute;                  /* sits inside the tab box, at its right edge */
+    right: .5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #adb5bd;
+    font-size: .85em;
+    text-decoration: none;
+}
+.log-dock .tab-download:hover {
+    color: #fff;
+}
+.session-view {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - var(--session-header-h, 30px) - 27px);      /* 35px session bar + 28px tabs; adjust to your layout */
+}
+.session-status {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    background-color: #f7f7f7;
+}
+.log-dock {
+    --log-h: 200px;                  /* body height, updated by JS */
+    flex: 0 0 auto;
+    background: #212529;
+    border-bottom-left-radius: .4rem;
+    border-bottom-right-radius: .4rem;
+}
+.log-dock-handle {
+    position: relative;
+    height: 4px;
+    cursor: ns-resize;
+    touch-action: none;              /* needed for pointer dragging on touch screens */
+    background: #444;
+    border-top: 1px solid #555;
+}
+.log-dock-handle::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 24px;                          /* 3 dots x 8px spacing */
+    height: 4px;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle, #adb5bd 1.5px, transparent 2px) 0 0 / 8px 4px repeat-x;
+    pointer-events: none;                 /* drags still start on the handle itself */
+    transition: opacity .15s;
+    opacity: .7;
+}
+.log-dock-handle:hover::after,
+.log-dock-handle.dragging::after { opacity: 1; }
+
+.log-dock-handle:hover,
+.log-dock-handle.dragging { background: #6c757d; }
+
+.log-dock-body {
+    height: var(--log-h);
+    overflow: hidden;
+    padding: 8px 0px;
+}
+.log-dock-body > .tab-pane { height: 100%; }
+.log-dock.collapsed .log-dock-body { display: none; }
+
+.log-dock-toggle { color: #ced4da; }
+.log-dock-toggle i { display: inline-block; transition: transform .15s; }
+.log-dock.collapsed .log-dock-toggle i { transform: rotate(180deg); } 

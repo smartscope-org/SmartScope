@@ -5,23 +5,31 @@
     <div id="sessionHeader">
         <div id="sessionTopBar"class="d-flex flex-row align-items-center justify-content-start gap-3 px-0" 
             style="height: 30px; background-color: rgb(33 37 41)">
-            <a id="sessionStatus" tabindex="0" role="button" class="btn btn-sm btn-secondary p-0 px-1 ms-1 flex-shrink-0 text-nowrap" 
-                data-bs-container="body" data-bs-toggle="popover" title="Session Status" 
-                data-bs-placement="bottom" data-bs-trigger="focus" 
-                data-bs-content="And here's some amazing content. It's very engaging. Right?">
-                {{ session.session_id }}
-                <!-- <i class="bi bi-circle-fill"></i> -->
+            <a id="sessionStatus" class="btn btn-sm btn-secondary p-0 px-1 ms-1 flex-shrink-0 text-nowrap" >
+                {{ session }}
             </a>
             <span class="badge bar-movable rounded-3 p-2 py-1" 
                 data-bs-toggle="tooltip" data-bs-placement="top"
                 title="Detector">
                 <span id="detector">{{ session.detector_id }}</span>
             </span>
-            <div id="reportNotifications" class="d-flex flex-wrap align-items-center gap-2 px-2 ms-auto flex-shrink-0"
-                style="border: 1px dashed; border-radius: 0.375rem; background-color: transparent; min-height: 24px; display: none;">
-                <!-- notification items get inserted/removed here via JS -->
+            <div id="reportNotifications" class="d-flex flex-wrap align-items-center gap-2 px-2 flex-shrink-0 text-light"
+                style="background-color: transparent; min-height: 24px;">
+                {% if cur_session_url %}
+                <span id="microscopeBusy"
+                    class="d-inline-flex align-items-center gap-1 flex-shrink-0"
+                    role="button" tabindex="0"
+                    data-bs-toggle="popover" data-bs-trigger="click" data-bs-placement="bottom"
+                    data-bs-html="true"
+                    data-bs-content="Microscope {{ session.microscope_id }} is currently busy. <a class='alert-link' href='{{ cur_session_url }}'>View current session</a>">
+                    <i class="bi bi-exclamation-triangle text-warning"></i>
+                    <span class="text-truncate text-warning" style="max-width: 160px;">
+                        Microscope {{ session.microscope_id }} is busy
+                    </span>
+                </span>
+                {% endif %}
             </div>
-            <button id="toggleStatusBtn" class="btn btn-sm btn-link text-light p-0 px-1 flex-shrink-0" type="button"
+            <button id="toggleStatusBtn" class="btn btn-sm btn-link text-light p-0 px-1 flex-shrink-0 ms-auto" type="button"
                 data-bs-toggle="collapse" data-bs-target="#sessionStatusPanel"
                 aria-expanded="false" aria-controls="sessionStatusPanel"
                 data-bs-toggle-tooltip="tooltip" data-bs-placement="top" title="Show all session statuses">
@@ -35,17 +43,25 @@
             {% if useMicroscope %}
             <div class="col-2 d-flex align-items-center text-light pe-2 flex-shrink-0">
                 <a id='runAutoscreen' class="btn btn-primary btn-sm dropdown-toggle w-100 text-nowrap" 
-                href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false" 
-                style="line-height: 1; padding: 4px 10px;">
+                href="#" role="button" data-bs-toggle="dropdown" 
+                aria-expanded="false" style="line-height: 1; padding: 4px 10px;">
                     Session Controls
                 </a>
-                <ul class="dropdown-menu" aria-labelledby="runAutoscreen">
-                    <li><a class="dropdown-item" href="#">Start full screening</a></li>
-                    <li><a class="dropdown-item" href="#">Start atlas only</a></li>
-                    <li><a class="dropdown-item" href="#">Stop</a></li>
-                    <li><a class="dropdown-item item-error" href="#">Force start</a></li>
-                    <li><a class="dropdown-item item-error" href="#">Remove microscope lock file </a></li>
-                    <li><a class="dropdown-item item-error" href="#">Force-kill session processing</a></li>
+                <ul id="sessionControlsMenu" class="dropdown-menu" aria-labelledby="runAutoscreen">
+                    <li><button type="button" class="dropdown-item" data-action="start" data-mode="false"
+                        onclick="sessionControl(this, '{{ session.session_id }}')">Start full screening</button></li>
+                    <li><button type="button" class="dropdown-item" data-action="start" data-mode="true"
+                        onclick="sessionControl(this, '{{ session.session_id }}')">Start atlas only</button></li>
+                    <li><button type="button" class="dropdown-item" data-action="stop"
+                        onclick="sessionControl(this, '{{ session.session_id }}')">Stop</button></li>
+                    {% if request.user.is_staff %}
+                    <li><button type="button" class="dropdown-item item-error" data-action="start" 
+                        onclick="forceStart(this, '{{ session.session_id }}')">Force start</button></li>
+                    <li><button type="button" class="dropdown-item item-error" data-action="remove_lock" 
+                        onclick="forceStaffActions(this, '{{ session.session_id }}')">Remove microscope lock file </button></li>
+                    <li><button type="button" class="dropdown-item item-error" data-action="force_kill" 
+                        onclick="forceStaffActions(this, '{{ session.session_id }}')">Force-kill session processing</button></li>
+                    {% endif %}
                 </ul>
             </div>
             {% endif %}
@@ -66,7 +82,7 @@
                     data-bs-target="#tab-session" data-tab="session" type="button" role="tab">Session</button>
             </li>
             <li class="nav-item ms-auto d-flex align-items-center" style="min-width: 0; max-width: 60%;">
-                <p id="disk" class="text-truncate px-2 mb-0" style="color: #adb5bd; font-size: .85rem;">&nbsp;</p>
+                <p id="disk" class="text-truncate px-2 mb-0" style="color: #212529; font-size: .85rem;">&nbsp;</p>
             </li>
         </ul>
 
@@ -79,25 +95,17 @@
                             <div class="card flex-grow-1" style="min-width: 0;">
                                 <div class="card-header">Session Activities</div>
                                 <div class="card-body overflow-x-auto">
-                                    <ol class="activity-timeline list-unstyled d-flex mb-0">
-                                        {% for a in activities %}
-                                        <li class="activity-node{% if forloop.last %} is-current{% endif %}">
-                                            <span class="activity-dot"><i class="bi bi-clock"></i></span>
-                                            <div class="activity-label">{{ a.name }}</div>
-                                            <div class="activity-time text-body-secondary">{{ a.time }}</div>
-                                        </li>
-                                        {% empty %}
-                                        <li class="text-body-secondary">No activities yet</li>
-                                        {% endfor %}
+                                    <ol id="activityTimeline" class="activity-timeline list-unstyled d-flex flex-column mb-0">
+                                        <li id="activityEmpty" class="text-body-secondary">No activities yet</li>
                                     </ol>
                                 </div>
                             </div>
 
                             <!-- Card 2: Data Management -->
-                            <div class="card flex-shrink-0" style="width: 280px;">
+                            <div class="card flex-shrink-0" style="width: 400px;">
                                 <div class="card-header text">Data Management</div>
                                 <div class="card-body p-2">
-                                    <p class="mb-2 px-1">Created by: {{ session.user.username }}</p>
+                                    <p class="mb-2 px-1" style="font-size: .85rem;">Created by: {{ session.user.username }}</p>
                                     <div class="d-flex gap-2 px-1">
                                         <button id="downloadSessionBtn" type="button" class="btn btn-sm btn-outline-primary">
                                             <i class="bi bi-download me-1"></i>Download
@@ -114,18 +122,19 @@
                         <div class="log-dock-handle" title="Drag to resize"></div>
                         <ul class="nav nav-tabs log-dock-tabs px-1 m-0 d-flex w-100" style="height: 28px;" role="tablist">
                             <li class="nav-item position-relative">
-                                <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-main-log" type="button" role="tab">Main Output</button>
-                                <a class="tab-download bi bi-download" href="/api/sessions/{{ session.session_id }}/download_logs/?file_type=run" 
-                                title="Download main log" aria-label="Download main log"></a>
+                                <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-main-log" 
+                                    type="button" role="tab">Main Output</button>
+                                <a class="tab-download bi bi-download" 
+                                    href="/api/sessions/{{ session.session_id }}/download_logs/?file_type=run" 
+                                    title="Download main log" aria-label="Download main log"></a>
                             </li>
                             <li class="nav-item position-relative">
-                                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-process-log" type="button" role="tab">Processing Pipeline Output</button>
-                                <a class="tab-download bi bi-download" href="/api/sessions/{{ session.session_id }}/download_logs/?file_type=proc" 
-                                title="Download pipeline log" aria-label="Download pipeline log"></a>
+                                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-process-log" 
+                                    type="button" role="tab">Processing Pipeline Output</button>
+                                <a class="tab-download bi bi-download" 
+                                    href="/api/sessions/{{ session.session_id }}/download_logs/?file_type=proc" 
+                                    title="Download pipeline log" aria-label="Download pipeline log"></a>
                             </li>
-                            <!-- <li class="nav-item ms-auto d-flex align-items-center" style="min-width: 0; max-width: 60%;">
-                                <p id="disk" class="text-truncate px-2 mb-0" style="color: #adb5bd; font-size: .85rem;">&nbsp;</p>
-                            </li> -->
                             <li class="nav-item ms-auto d-flex align-items-center">
                                 <button class="log-dock-toggle btn btn-sm btn-link p-0 px-2" type="button" aria-expanded="true" title="Collapse logs">
                                 <i class="bi bi-chevron-down"></i>
@@ -142,35 +151,26 @@
                         </div>
                     </div>
                 </div>
-                <!-- filled from the session overview fragment: status, disk, logs -->
             </div>
         </div>
     </div>
 </div>
+<div id="paused" class='popup hidden'>
+    <h3>SerialEM is paused</h3>
+    <div>
+        <button type="button" class="btn btn-outline-primary" data-action="continue" 
+            onclick="continueRun(this, '{{ session.session_id }}')">Continue current
+            grid</button>
+        <button type="button" class="btn btn-outline-primary" data-action="next" 
+            onclick="continueRun(this, '{{ session.session_id }}')">Proceed to next
+            grid</button>
+
+    </div>
+</div>
 
 <style>
-    .workspace-tabs .nav-link {
-        margin-top: 2px;
-        height: 24px;
-        padding: 0px 16px 0px 16px;
-        font-size: 0.9rem;
-        font-weight: 400;
-    }
-    .nav-tabs.workspace-tabs {
-        background-color: #d3d2d2;
-        --bs-nav-tabs-border-color: transparent;
-        --bs-nav-tabs-link-hover-border-color: transparent;
-        --bs-nav-tabs-link-active-border-color: transparent;
-        --bs-nav-link-color: #212529;                 /* inactive text */
-        --bs-nav-link-hover-color: #212529;
-        --bs-nav-tabs-link-active-color: #212529;     /* active text = inactive text */
-        --bs-nav-tabs-link-active-bg: rgb(247 247 247);
-        border-bottom: 0;
-    }
-
     #toggleStatusBtn {
         text-decoration: none;
-        /* background-color: transparent; */
         border: 1px solid #848181;
         transition: background-color 0.15s ease-in-out;
     }
@@ -178,121 +178,12 @@
         background-color: #848181;
         color: #212529;
     }
-
-    .log-dock .nav-tabs {
-        border-bottom: 1px solid #444444;
-    }
-    .log-dock .nav-link {
-        height: 28px;
-        font-size: 0.9rem;
-        font-weight: 400;
-    }
-
-    .log-dock .nav-tabs .nav-link {
-        color: #ced4da;
-        padding-top: 3px;
-        border: 1px solid transparent;
-        padding-right: 2rem; 
-    }
-    .log-dock .nav-tabs .nav-link:hover,
-    .log-dock .nav-tabs .nav-link:focus {
-        background: rgba(255, 255, 255, 0.1);
-        color: #ced4da;
-    } 
-    .log-dock .nav-tabs .nav-link.active {
-        color: #ced4da;
-        background: #212529;
-        border-color: #444444 #444444 #212529;
-    }
-    /* log viewers fill the pane and scroll internally */
-    .log-viewer {
-        height: 100%;
-        overflow-y: auto;
-        background: #212529;
-        color: #c8c8c8;
-        border-left: 1px solid #444;
-        padding: .4rem .6rem;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: .85rem;
-        white-space: pre-wrap;
-    }
-    .log-dock .tab-download {                   
-        position: absolute;                  /* sits inside the tab box, at its right edge */
-        right: .5rem;
-        top: 50%;
-        transform: translateY(-50%);
-        color: #adb5bd;
-        font-size: .85em;
-        text-decoration: none;
-    }
-    .log-dock .tab-download:hover {
-        color: #fff;
-    }
-    .session-view {
-        display: flex;
-        flex-direction: column;
-        height: calc(100vh - var(--session-header-h, 30px) - 27px);      /* 35px session bar + 28px tabs; adjust to your layout */
-    }
-    .session-status {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow: auto;
-        background-color: #f7f7f7;
-    }
-    .log-dock {
-        --log-h: 200px;                  /* body height, updated by JS */
-        flex: 0 0 auto;
-        background: #212529;
-        border-bottom-left-radius: .4rem;
-        border-bottom-right-radius: .4rem;
-    }
-    .log-dock-handle {
-        position: relative;
-        height: 4px;
-        cursor: ns-resize;
-        touch-action: none;              /* needed for pointer dragging on touch screens */
-        background: #444;
-        border-top: 1px solid #555;
-    }
-    .log-dock-handle::after {
-        content: "";
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        width: 24px;                          /* 3 dots x 8px spacing */
-        height: 4px;
-        transform: translate(-50%, -50%);
-        background: radial-gradient(circle, #adb5bd 1.5px, transparent 2px) 0 0 / 8px 4px repeat-x;
-        pointer-events: none;                 /* drags still start on the handle itself */
-        transition: opacity .15s;
-        opacity: .7;
-    }
-    .log-dock-handle:hover::after,
-    .log-dock-handle.dragging::after { opacity: 1; }
-
-    .log-dock-handle:hover,
-    .log-dock-handle.dragging { background: #6c757d; }
-
-    .log-dock-body {
-        height: var(--log-h);
-        overflow: hidden;
-    }
-    .log-dock-body > .tab-pane { height: 100%; }
-    .log-dock.collapsed .log-dock-body { display: none; }
-
-    .log-dock-toggle { color: #ced4da; }
-    .log-dock-toggle i { display: inline-block; transition: transform .15s; }
-    .log-dock.collapsed .log-dock-toggle i { transform: rotate(180deg); } 
-
     #pause {
         text-decoration: none;
-        /* color: #212529; */
         border: 1px solid #848181;
-        /* background-color: #656565; */
         transition: background-color 0.15s ease-in-out;
     }
-    #pause:hover,
-    #pause:focus {
+    #pause:hover {
         background-color: #fbd127a9;
     }
     #pause.active {
@@ -303,23 +194,23 @@
         background-color: #fbd127a9;                       /* your hover yellow */
     }
     #sessionStatus {
-        color: #212529;
-        background-color: #d3d2d2;
+        color: #fff;
         font-weight: 500;
+        flex-shrink: 0;
+        white-space: nowrap;
     }  
     #overflowBadges .badge,
     #sessionHeader .badge {
         font-weight: 400;
         height: 20px;
         line-height: 20px;       /* single line, exact */
-        /* padding-top: 0;
-        padding-bottom: 2px; */
         display: inline-flex;
         align-items: center;
         color: #5497fa;
         border: 1px solid #5497fa;
     }
-
+    #microscopeBusy { cursor: pointer; font-size: .85rem; }
+    #microscopeBusy:hover { filter: brightness(1.2); }
     
 </style>
 

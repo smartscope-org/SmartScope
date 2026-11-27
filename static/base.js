@@ -16,6 +16,19 @@ function delay(fn, ms) {
     }
   }
 
+function getCsrfToken() {
+    var name = "csrftoken";
+    var cookies = document.cookie.split(";");
+    for (var c of cookies) {
+        c = c.trim();
+        if (c.startsWith(name + "=")) {
+            return decodeURIComponent(c.substring(name.length + 1));
+        }
+    }
+    try { return JSON.parse(document.body.getAttribute('hx-headers'))['X-CSRFToken'] || ""; }
+    catch (e) { return ""; }
+}
+
 function selected() {
     $('.list-group-item.active', '#sidebar-container').removeClass('active');
     for (const [key, val] of Object.entries(currentState)) {
@@ -147,10 +160,10 @@ async function fetchAsync(url, message='alert') {
 
 
 async function apifetchAsync(url, dict, method, message='alert!') {
-    content = {
+    const content = {
         method: method,
         headers: {
-            'X-CSRFToken': csrftoken,
+            'X-CSRFToken': getCsrfToken(),
             'Accept': 'application/json',
             'Content-Type': 'application/json',
             'mode': 'same-origin'
@@ -163,8 +176,13 @@ async function apifetchAsync(url, dict, method, message='alert!') {
     }
     let response = await fetch(url, content);
     processLoadingMessage(response,id)
-    let data = await response.json();
-    return data;
+    const text = await response.text();
+    if (!text) return null;                              // e.g. 204 No Content
+    try {
+        return JSON.parse(text);
+    } catch (e) {
+        throw new Error(`${message}: server returned invalid JSON: ${e}`);
+    }
 };
 
 function pickHex(color1, color2, min, max, val) {
@@ -347,7 +365,7 @@ async function loadSession(requestfield, val, push = true) {
 
     sessionSocket = createSessionSocket(val, {
         onMessage: function (event) {
-            showNotification(event);
+            sessionNotification(event);
         },
     });
     sessionSocket.connect();
@@ -415,148 +433,3 @@ async function loadReport(requestfield = null, id = null, push = true, activate 
 
 // placeholder for no executed function
 function noop() {}
-
-function showNotification(event) {
-    const container = document.getElementById('reportNotifications');
-    if (!container) {
-        console.log('Holding events!!!!')
-    }
-        return;
-
-    let text = null;
-    let colorClass = null;
-
-    switch (event.type) {
-        case 'session_logs':
-        case 'log_batch':
-            loadlogs(event);
-            break;
-        case 'disk_status':
-            systemDiskUpdate(event);
-            break;
-        // case 'session_status':
-        //     if (event.replay) return; // only live status changes, not replay-on-connect
-        //     text = SESSION_STATUS_TEXT[event.status] || capitalize(event.status);
-        //     colorClass = 'report-notification-status';
-        //     break;
-
-        // case 'pause_status':
-        //     text = PAUSE_STATUS_TEXT[event.status] || capitalize(event.status);
-        //     colorClass = 'report-notification-pause';
-        //     break;
-
-        // case 'pause_conf':
-        //     setPause({ pause: event.status === 'pause_set' });
-        //     break;
-
-        default:
-            return; // not a message type this element cares about
-    }
-
-    renderNotificationText(container, text, colorClass);
-}
-
-function appendLine(processType, line, isBacklog = false) {
-    const el = document.getElementById(processType); // 'out' or 'proc'
-    if (!el) return;
-
-    // clear the "Fetching Logs..." stub the first time real content arrives
-    if (el.dataset.stubCleared !== 'true') {
-        el.innerHTML = '';
-        el.dataset.stubCleared = 'true';
-    }
-
-    const atBottom = el.scrollHeight - el.clientHeight <= el.scrollTop + 8;
-
-    const lineEl = document.createElement('div');
-    if (isBacklog) lineEl.classList.add('log-backlog');
-    lineEl.textContent = '> ' + line;
-    el.appendChild(lineEl);
-
-    const MAX_LINES = 1000;
-    while (el.children.length > MAX_LINES) {
-        el.removeChild(el.firstChild);
-    }
-
-    if (atBottom) {
-        el.scrollTop = el.scrollHeight;
-    }
-}
-
-function loadlogs(data) {
-    if (data.type === 'session_logs') {
-        // single live line
-        appendLine(data.process_type, data.line, false);
-        return;
-    }
-
-    if (data.type === 'log_batch') {
-        // backlog array
-        for (const entry of data.lines) {
-            appendLine(entry.process_type, entry.line, true);
-        }
-    }
-}
-
-function systemDiskUpdate(data) {
-    console.log(`Web sockets for session get disk update`)
-    const disk = document.getElementById('disk');
-    if (!disk) return;
-
-    disk.innerHTML = `Disk usage: ${data.disk_usage[0]} GB total <wbr>| 
-                        ${data.disk_usage[1]} GB free <wbr>| 
-                        ${data.disk_usage[2]}% full`;
-}
-
-async function togglePause(sessionId) {
-    console.log('toggling pause')
-    let url = `/api/sessions/${sessionId}/pause_between_grids/`
-    resp = await apifetchAsync(url, { 'pause': '' }, 'PUT', 'Toggling auto-pause');
-    setPause(resp)
-    console.log('Response:', resp)
-
-}
-
-function setPause(data) {
-    const pause = document.getElementById('pause')
-    if (!pause) return;
-    console.log(data.pause)
-    const on = data.pause === true;
-    pause.classList.toggle('active', on); 
-    pause.setAttribute('aria-pressed', on);
-}
-
-function capitalize(word) {
-    if (!word) return '';
-    return word.charAt(0).toUpperCase() + word.slice(1);
-}
-
-function renderNotificationText(container, text, colorClass) {
-    container.innerHTML = '';
-    container.classList.remove('report-notification-status', 'report-notification-pause');
-    container.classList.add(colorClass);
-
-    const item = document.createElement('span');
-    item.className = `report-notification-text ${colorClass} report-notification-pulse`;
-
-    const words = text.trim().split(' ');
-    const lastWord = words.pop();
-
-    const leading = document.createElement('span');
-    leading.className = 'report-notification-text-leading';
-    leading.textContent = words.length ? words.join(' ') + ' ' : '';
-
-    const trailing = document.createElement('span');
-    trailing.className = 'report-notification-text-bold';
-    trailing.textContent = lastWord;
-
-    item.appendChild(leading);
-    item.appendChild(trailing);
-    container.appendChild(item);
-    container.style.display = '';
-
-    // remove the pulse class once the animation finishes, so it stays still after
-    item.addEventListener('animationend', function () {
-        item.classList.remove('report-notification-pulse');
-    }, { once: true });
-}
