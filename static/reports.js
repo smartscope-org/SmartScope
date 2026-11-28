@@ -22,6 +22,7 @@ function svgUpdate(svgToUpdate) {
 }
 
 function setSVGcss(item, el) {
+    if (!el) return;
     if (el.classList.contains('clicked')) {
         el.classList.remove(...el.classList);
         el.classList.add('clicked')
