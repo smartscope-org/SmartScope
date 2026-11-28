@@ -145,9 +145,6 @@ class ScreeningSession(BaseModel):
             self.creation_time = timezone.make_aware(date, timezone.get_current_timezone())
             logger.debug(f'Setting creation time for {self} to {self.creation_time}')
             self.save()
-
-
-
     
     @property
     def working_directory(self):

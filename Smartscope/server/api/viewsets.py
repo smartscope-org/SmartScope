@@ -400,22 +400,6 @@ class ScreeningSessionsViewSet(viewsets.ModelViewSet, GeneralActionsMixin,):
             broadcast_session_status(self.object.session_id, 'signal_received', 'pause', timezone.now())
             return Response(json.loads(out))
 
-    # @ action(detail=True, methods=['get'])
-    # def get_logs(self, request, **kwargs):
-    #     self.object = self.get_object()
-    #     logger.info('Fetching logs')
-    #     # check_output, err = send_to_worker(self.object.microscope_id. worker_hostname,
-    #                                     #    self.object.microscope_id.executable, arguments=['check_pause', self.object.microscope_id.pk, self.object.session_id], communicate=True)
-    #     # logger.debug(f'Check pause output: {check_output}')
-    #     # check_output = json.loads(check_output.decode("utf-8").strip().split('\n')[-1])
-    #     check_output = check_pause(self.object.microscope_id.pk, self.object.session_id)
-    #     disk_status = disk_space(settings.AUTOSCREENDIR)
-    #     out = read_file(self.object.directory, 'run.out', start_line=-100)
-    #     proc = read_file(self.object.directory, 'proc.out', start_line=-100)
-    #     # queue = read_file(self.object.directory, 'queue.txt')
-
-    #     return Response(dict(out=out, proc=proc, disk=disk_status, **check_output))
-
     @ action(detail=True, methods=['post'], )
     def force_kill(self, request, **kwargs):
         self.object = self.get_object()
