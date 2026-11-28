@@ -249,3 +249,89 @@ function formatSessionDate(value) {
     return date.toLocaleString('en-CA', { 'localeMatcher': 'lookup', 'hour12': false });
 }
 
+function buildDeleteCard(label) {
+    const wrap = document.createElement('div');
+    wrap.className = 'card';
+    wrap.innerHTML = `
+        <div class="card-header p-2 d-flex align-items-center justify-content-between">
+            <h6 class="mb-0">Delete session</h6>
+            <button type="button" class="btn-close btn-sm" data-role="cancel" aria-label="Close"></button>
+        </div>
+        <div class="card-body p-2">
+            Are you sure you want to delete <strong data-role="label"></strong>?
+            This cannot be undone.
+            <div class="text-danger small mt-2 d-none" data-role="error"></div>
+        </div>
+        <div class="card-footer p-2 d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-sm btn-secondary" data-role="cancel">Cancel</button>
+            <button type="button" class="btn btn-sm btn-danger" data-role="confirm">Delete</button>
+        </div>`;
+    // textContent (not innerHTML) so a session label can never inject markup
+    wrap.querySelector('[data-role="label"]').textContent = label;
+    return wrap;
+}
+
+function deleteCurrentSession(btn) {
+    // second click on the button closes the popover
+    const existing = bootstrap.Popover.getInstance(btn);
+    if (existing) { existing.hide(); return; }
+
+    const { session_id, session_label } = btn.dataset;
+    const card = buildDeleteCard(session_label);
+
+    const pop = new bootstrap.Popover(btn, {
+        placement: 'bottom',
+        trigger: 'manual',          // we control open/close
+        html: true,
+        sanitize: false,            // default sanitizer strips <button>
+        container: 'body',
+        customClass: 'delete-popover',
+        content: card,
+    });
+
+    const outsideClick = e => {
+        const tip = pop.tip;
+        if (tip && !tip.contains(e.target) && !btn.contains(e.target)) pop.hide();
+    };
+
+    btn.addEventListener('shown.bs.popover', () => {
+        // defer so the click that opened it doesn't immediately close it
+        setTimeout(() => document.addEventListener('click', outsideClick), 0);
+    }, { once: true });
+
+    btn.addEventListener('hidden.bs.popover', () => {
+        document.removeEventListener('click', outsideClick);
+        pop.dispose();              // next click rebuilds a fresh card
+    }, { once: true });
+
+    card.querySelectorAll('[data-role="cancel"]').forEach(b =>
+        b.addEventListener('click', () => pop.hide()));
+
+    const confirmBtn = card.querySelector('[data-role="confirm"]');
+    const errorEl = card.querySelector('[data-role="error"]');
+    const cardButtons = [...card.querySelectorAll('button')];
+
+    confirmBtn.addEventListener('click', async () => {
+        errorEl.classList.add('d-none');
+        card.querySelectorAll('button').forEach(b => b.disabled = true);
+
+        const result = await guarded(confirmBtn, () =>
+            apifetchAsync(
+                `/sessions_history/sessions/${session_id}/delete/`,
+                null,
+                'DELETE',
+                `Deleting ${session_label}...`
+            ),
+            cardButtons
+        );
+        if (result?.redirect_url) {
+            window.location.href = result.redirect_url;   // server says where to go next
+            return;
+        }
+        errorEl.textContent = result?.data?.detail || result?.data?.error
+            || 'Could not delete the session. Please try again.';
+        errorEl.classList.remove('d-none');
+        });
+
+    pop.show();
+}

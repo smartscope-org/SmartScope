@@ -433,3 +433,45 @@ async function loadReport(requestfield = null, id = null, push = true, activate 
 
 // placeholder for no executed function
 function noop() {}
+
+
+// session download functionality, it's shared in session page and management_table page
+// Throws on 401/403 after redirecting to login; otherwise returns the response.
+async function checkAuth(response) {
+    if (response.status === 401 || response.status === 403) {
+        window.location.href = `${window.LOGIN_URL}?next=${encodeURIComponent(window.location.pathname)}`;
+        throw new Error("unauthorized");
+    }
+    return response;
+}
+
+function extractFilename(response, fallback) {
+    var header = response.headers.get("Content-Disposition") || "";
+    var match = header.match(/filename="?([^"]+)"?/);
+    return match ? match[1] : fallback;
+}
+
+async function downloadSession(el) {
+    try {
+        var response = await fetch(`/sessions_history/sessions/${el.session_id}/export/`);
+        await checkAuth(response);
+        if (!response.ok) {
+            var errBody = await response.json().catch(() => null);
+            throw new Error(errBody && errBody.detail ? errBody.detail : "Export failed");
+        }
+
+        var blob = await response.blob();
+        var objectUrl = window.URL.createObjectURL(blob);
+        var link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = extractFilename(response, `${el.session_label || el.session_id}.zip`);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+        if (err.message !== "unauthorized") {
+            alert(err.message || "Could not download this session. Please try again.");
+        }
+    }
+}

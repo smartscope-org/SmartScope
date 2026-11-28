@@ -20,7 +20,7 @@
                     class="d-inline-flex align-items-center gap-1 flex-shrink-0"
                     role="button" tabindex="0"
                     data-bs-toggle="popover" data-bs-trigger="click" data-bs-placement="bottom"
-                    data-bs-html="true"
+                    data-bs-html="true" data-bs-container="body"
                     data-bs-content="Microscope {{ session.microscope_id }} is currently busy. <a class='alert-link' href='{{ cur_session_url }}'>View current session</a>">
                     <i class="bi bi-exclamation-triangle text-warning"></i>
                     <span class="text-truncate text-warning" style="max-width: 160px;">
@@ -106,14 +106,18 @@
                                 <div class="card-header text">Data Management</div>
                                 <div class="card-body p-2">
                                     <p class="mb-2 px-1" style="font-size: .85rem;">Created by: {{ session.user.username }}</p>
+                                    {% if request.user.is_staff %}
                                     <div class="d-flex gap-2 px-1">
-                                        <button id="downloadSessionBtn" type="button" class="btn btn-sm btn-outline-primary">
+                                        <button type="button" class="btn btn-sm btn-outline-primary" data-session_label="{{ session }}"
+                                            data-session_id="{{ session.session_id }}" onclick="downloadSession(this.dataset)">
                                             <i class="bi bi-download me-1"></i>Download
                                         </button>
-                                        <button id="deleteSessionBtn" type="button" class="btn btn-sm btn-outline-danger">
+                                        <button type="button" class="btn btn-sm btn-outline-danger" data-session_id="{{ session.session_id }}"
+                                            data-session_label="{{ session }}" onclick="deleteCurrentSession(this)">
                                             <i class="bi bi-trash me-1"></i>Delete
                                         </button>
                                     </div>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>
@@ -211,6 +215,18 @@
     }
     #microscopeBusy { cursor: pointer; font-size: .85rem; }
     #microscopeBusy:hover { filter: brightness(1.2); }
+
+    .delete-popover { --bs-popover-max-width: 340px; }
+    .delete-popover .popover-body { padding: 0; }
+    .delete-popover .card { border: 0; }
+
+    .delete-popover .card-header,
+    .delete-popover .card-footer {
+        --bs-card-cap-bg: #fff;
+        background-color: #fff;
+    }
+    .delete-popover .card-header { border-bottom: 1px solid var(--bs-border-color); }
+    .delete-popover .card-footer { border-top: 0; }
     
 </style>
 
@@ -306,6 +322,10 @@
         window.fitSessionHeader = fit;                   // call after JS changes a badge's text
         fit(); setHeight();
     })();
+
+    document.querySelectorAll('#sessionBar [data-bs-toggle="popover"]').forEach(el => {
+        bootstrap.Popover.getOrCreateInstance(el);
+    });
 </script>
 
 {% endblock script %}
