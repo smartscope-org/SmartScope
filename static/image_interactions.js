@@ -1,5 +1,5 @@
 var zoomState = {}
-let panZoomState = { enabled: false, svgId: null }
+var panZoomState = { enabled: false, svgId: null }
 
 function initZoomPan(svgId) {
     let svg = document.getElementById(svgId)

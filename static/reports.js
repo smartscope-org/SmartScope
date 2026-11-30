@@ -1,6 +1,9 @@
 
 const csrftoken = document.querySelector('[name=csrfmiddlewaretoken]').value
-let lastHoveredHoleShapeId = null
+let lastClickedHoleShapeId = null
+let mmHolePlaceholder = null
+let loadedSquareId = null
+let hmImageObserver = null
 
 function escapeRegExp(string) {
     return string.match(/(\d+)$/g); // $& means the whole matched string
@@ -22,6 +25,7 @@ function svgUpdate(svgToUpdate) {
 }
 
 function setSVGcss(item, el) {
+    if (!el) return;
     if (el.classList.contains('clicked')) {
         el.classList.remove(...el.classList);
         el.classList.add('clicked')
@@ -237,6 +241,10 @@ async function loadSquare(full_id, metaonly = false, display_type = null, method
     console.log('Loading Square:', full_id)
     if ($(`#${full_id}`).attr('status') != 'completed')
         return
+    if (full_id !== loadedSquareId) {
+        resetHolePanels()
+        loadedSquareId = full_id
+    }
 
     var url = `/api/squares/${full_id}/load/?format=json&display_type=${display_type}&method=${method}&metaonly=${metaonly}`
     console.log('URL:', url)
@@ -250,13 +258,45 @@ async function loadSquare(full_id, metaonly = false, display_type = null, method
 
 };
 
+function resetHolePanels() {
+    if (hmImageObserver) hmImageObserver.disconnect()
+    if (mmHolePlaceholder !== null) $('#mmHole').html(mmHolePlaceholder)
+    $('#Hole').empty()            // removes every high-mag card
+    $('#Hole_div').scrollLeft(0)  // only resets the tray's scroll position
+    lastClickedHoleShapeId = null
+}
+
 async function loadHole(id, metaonly = false) {
     let data = await fetchAsync(`/api/holes/${id}/load`, message=`Loading Hole ${id}`)
     $("#mmHole").html(data.card)
     hm_data = await fetchAsync(`/api/holes/${id}/highmag/?squareMethod=${currentState['squareMethod']}`, message=`Loading high mag data.`)
     $('#Hole').html(hm_data)
+    lastClickedHoleShapeId = null
+    observeHighMagImages()
     grabCuration()
 };
+
+// High-mag micrographs are rendered as <image data-href=...>; only fetch them once their card nears the visible tray.
+function observeHighMagImages() {
+    if (hmImageObserver) hmImageObserver.disconnect()
+    const images = document.querySelectorAll('#Hole image.lazyHm[data-href]')
+    const load = (img) => {
+        img.setAttribute('href', img.getAttribute('data-href'))
+        img.removeAttribute('data-href')
+    }
+    if (!('IntersectionObserver' in window)) {
+        images.forEach(load)
+        return
+    }
+    hmImageObserver = new IntersectionObserver((entries, observer) => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue
+            load(entry.target)
+            observer.unobserve(entry.target)
+        }
+    }, { root: document.getElementById('Hole_div'), rootMargin: '0px 100% 0px 100%' })
+    images.forEach(img => hmImageObserver.observe(img))
+}
 
 function grabCuration() {
     $('#Hole_div .holeCard').each(function () {
@@ -471,16 +511,15 @@ $('#main').on('submit', '#editNotesForm', function (e) {
 //     apifetchAsync(url, data, "PATCH", message=`Changing grid collection parameters`)
 // });
 
-document.querySelectorAll('[data-bs-target="#modalShell"]').forEach(btn => {
-    btn.addEventListener('click', function() {
-        document.getElementById('modalShellTitle').textContent = this.dataset.modalTitle;
-        document.querySelector('#modalShell .modal-dialog').className = `modal-dialog ${this.dataset.modalSize || 'modal-lg'}`;
-    });
-});
 
 document.addEventListener("pipelineSelected", (e) => {
     const label = e.detail?.label;
     if (label) document.getElementById("gridPreprocessingLabel").textContent = label;
+});
+
+document.addEventListener("navigationStrategySelected", (e) => {
+    const label = e.detail?.label;
+    if (label) document.getElementById("gridNavigationLabel").textContent = label;
 });
 
 document.addEventListener("protocolSelected", (e) => {
@@ -742,12 +781,14 @@ async function reportMain() {
     hmSelection = null
     targetsSelection = []
     zoomedContentCln = document.getElementById('zoomedContent').cloneNode(true)
+    if (mmHolePlaceholder === null) mmHolePlaceholder = $('#mmHole').html()
     fullmeta = await loadMeta()
     populateReportHead(fullmeta)
     // renderCounts()
     if (fullmeta.status != null) {
-        console.log(fullmeta.atlas[Object.keys(fullmeta.atlas)[0]].status)
-        if (fullmeta.atlas[Object.keys(fullmeta.atlas)[0]].status == 'completed') {
+        const firstAtlas = Object.values(fullmeta.atlas ?? {})[0];     // undefined if no atlas entries yet
+        console.log(firstAtlas?.status)
+        if (firstAtlas?.status == 'completed') {
             await loadAtlas(metaonly = false, display_type = currentState['atlasDisplayType'] || null, method = currentState['atlasMethod'] || null);
             if (![null, undefined].includes(currentState.square)) {
                 await loadSquare(currentState.square, metaonly = false, display_type = currentState['squareDisplayType'] || null, method = currentState['squareMethod'] || null)
@@ -793,22 +834,18 @@ $('#main').on('mouseenter', '#squareShapes circle', function () {
     clearHighMagHighlight()
 })
 
-// Medium-mag: circle id matches .holeCard's own id attribute directly
-$('#main').on('mousemove', '#holeShapes', function () {
-    let hoveredCircle = document.querySelector('#holeShapes circle:hover')
-    let currentId = hoveredCircle ? hoveredCircle.id : null
-
-    if (currentId === lastHoveredHoleShapeId) return
-    lastHoveredHoleShapeId = currentId
-
-    if (currentId) {
-        highlightAndCenterHighMag(currentId, 'id')
-    } else {
+// Medium-mag: click a circle to center/highlight the matching high-mag card (circle id matches .holeCard id)
+$('#main').on('click', '#holeShapes circle', function (e) {
+    e.stopPropagation()
+    let id = this.id
+    if (!id) return
+    if (id === lastClickedHoleShapeId) {   // clicking the same circle again toggles off
+        lastClickedHoleShapeId = null
         clearHighMagHighlight()
+        return
     }
-}).on('mouseleave', '#holeShapes', function () {
-    lastHoveredHoleShapeId = null
-    clearHighMagHighlight()
+    lastClickedHoleShapeId = id
+    highlightAndCenterHighMag(id, 'id')
 })
 
 function highlightAndCenterHighMag(holeId, matchAttr) {
@@ -968,6 +1005,7 @@ function clickSquare(elem) {
             return
         }
         currentState.square = elem.id;
+        delete currentState.hole
         clearSelection('hole')
         clearTargetsSelection()
         loadSquare(elem.id);
@@ -1047,6 +1085,11 @@ $("#main").on('mousedown', '.zoomBtn', function () {
         closeCardZoom($(this))
     })
 
+    card.find('image.lazyHm[data-href]').each(function () {
+        this.setAttribute('href', this.getAttribute('data-href'))
+        this.removeAttribute('data-href')
+        if (hmImageObserver) hmImageObserver.unobserve(this)
+    })
     card.addClass('popupFull')
     card.find('.zoomIcon').removeClass("bi-zoom-in").addClass("bi-zoom-out")
 })

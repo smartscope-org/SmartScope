@@ -1,135 +1,30 @@
-const csrftoken = document.querySelector('[name=csrfmiddlewaretoken]').value
 
-$(document).ready(async function () {
-    const conn = createSessionSocket(session_id, {
-        onMessage: function (event) {
-            switch (event.type) {
-                case 'session_logs':
-                case 'log_batch':
-                    loadlogs(event);
-                    break;
-                case 'session_status':
-                    updateSessionStatus(event);
-                    isStopFile(event.status === 'killed');
-                    updateMicroscopeBusyAlert(event.status);
-                    break;
-                case 'pause_status':
-                    isPaused(event.status === 'signal_send');
-                    break;
-                case 'pause_conf':
-                    setPause({ pause: event.status === 'pause_set' });
-                    break;
-                case 'disk_status':
-                    systemDiskUpdate(event);
-                    break;
-                case 'session_manage':
-                    updateMicroscopeNewSessionAlert(event.status);
-                    break;
-                default:
-                    console.warn('Unhandled message type:', event.type, event);
-            }
-        },
-    });
+function sessionNotification(event) {
 
-    conn.connect();
+    switch (event.type) {
+        case 'session_logs':
+        case 'log_batch':
+            loadlogs(event);
+            break;
+        case 'disk_status':
+            systemDiskUpdate(event);
+            break;
+        case 'session_pause_conf':
+            setPause({ pause: event.status === 'pause_set' });
+            break;
+        case 'session_pause':
+            isPaused(event.status === 'signal_send');
+            appendActivity(event);
+            break;
+        case 'session_status':
+            updateSessionStatus(event);
+            updateSessionStatusPill(event);
+            appendActivity(event);
+            break;
 
-    window.addEventListener('beforeunload', function () {
-        conn.disconnect();
-    });
-});
-
-// start or stop the session
-async function startSession(start = true, screeningMode = false) {
-    let url = `/api/sessions/${session_id}/run_session/`;
-    var str = start ? 'start' : 'stop';
-    var r = confirm(`Do you want to ${str} this session?`);
-
-    if (r == true) {
-        // try {
-            let requestData = { 'start': start, 'screening_mode': screeningMode };
-            return apifetchAsync(url, requestData, "POST", message='Starting session')
-        //     const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value || "";
-        //     const response = await fetch(url, {
-        //         method: "POST",
-        //         headers: {
-        //             "Content-Type": "application/json",
-        //             "X-CSRFToken": csrfToken
-        //         },
-        //         body: JSON.stringify(requestData)
-        //     });
-
-        //     if (!response.ok) {
-        //         throw new Error(`Server error: ${response.status} ${response.statusText}`);
-        //     }
-
-        //     console.log("API Response:", response);
-        //     return response; // Returns the Response object directly
-
-        // } catch (error) {
-        //     console.error("API Error:", error);
-        //     return { error: error.message };
-        // }
-        
-    } else {
-        console.log("Cancelled by user");
-    }
-}
-
-async function togglePause() {
-    console.log('toggling pause')
-    let url = `/api/sessions/${session_id}/pause_between_grids/`
-    resp = await apifetchAsync(url, { 'pause': '' }, 'PUT', 'Toggling auto-pause');
-    setPause(resp)
-    console.log('Response:', resp)
-
-}
-
-async function continueRun(value) {
-    let url = `/api/sessions/${session_id}/continue_run/`
-    resp = await apifetchAsync(url, { 'continue': value }, 'PUT', 'Continuing or skipping');
-    isPaused(resp)
-    console.log('Response:', resp)
-
-}
-
-function setPause(data) {
-    pause = document.getElementById('pause')
-    pause.classList.remove('btn-outline-success')
-    pause.classList.remove('btn-outline-danger')
-    console.log(data.pause)
-    if (data.pause === true) {
-        pause.classList.add('btn-outline-success')
-    } else {
-        pause.classList.add('btn-outline-danger')
-    }
-}
-
-function systemDiskUpdate(data) {
-    const disk = document.getElementById('disk');
-    if (!disk) return;
-
-    disk.innerHTML = `Disk usage: ${data.disk_usage[0]} GB total <wbr>| 
-                        ${data.disk_usage[1]} GB free <wbr>| 
-                        ${data.disk_usage[2]}% full`;
-}
-
-function isStopFile(data) {
-    console.log('Is Stop File?', data)
-
-    if (data == true) {
-        $('#stopSignal').removeClass('d-none')
-        return
-    }
-    $('#stopSignal').addClass('d-none')
-}
-
-function isPaused(paused) {
-    console.log('Pause message was received')
-    paused_div = document.getElementById('paused')
-    if (paused === true) {
-        paused_div.classList.remove('hidden')
-    } else {
-        paused_div.classList.add('hidden')
+        default:
+            console.warn('Unhandled message type:', event.type, event);
+            return; // not a message type this element cares about
     }
 }
 
@@ -173,86 +68,178 @@ function loadlogs(data) {
             appendLine(entry.process_type, entry.line, true);
         }
     }
-    // out = document.getElementById('out')
-    // proc = document.getElementById('proc')
-    // for (const el of [out, proc]) {
-    //     console.log(el.id)
-    //     const atBottom = el.scrollHeight - el.clientHeight <= el.scrollTop + 8
-    //     const prevTop = el.scrollTop
-
-    //     el.innerHTML = data[el.id]
-    //     el.scrollTop = atBottom ? el.scrollHeight : prevTop
-    // }
-    // disk.innerHTML = `Disk usage: ${data.disk[0]} GB total <wbr>| ${data.disk[1]} GB free <wbr>| ${data.disk[2]}% full`
 }
 
-//checkIsRunning tracks staus of the session and changes the button from start to stop and vice versa
+function systemDiskUpdate(data) {
+    console.log(`Web sockets for session get disk update`)
+    const disk = document.getElementById('disk');
+    if (!disk) return;
+
+    disk.innerHTML = `Disk usage: ${data.disk_usage[0]} GB total <wbr>| 
+                        ${data.disk_usage[1]} GB free <wbr>| 
+                        ${data.disk_usage[2]}% full`;
+}
+
+async function guarded(el, task, lock) {
+    const buttons = [...(lock || [el])];
+    const before  = buttons.map(b => b.disabled);
+    buttons.forEach(b => b.disabled = true);
+    try {
+        return await task();
+    } catch (err) {
+        console.error(err);
+    } finally {
+        buttons.forEach((b, i) => b.disabled = before[i]); // restore, not force-enable
+    }
+}
+
+async function togglePause(sessionId) {
+    console.log('toggling pause')
+    let url = `/api/sessions/${sessionId}/pause_between_grids/`
+    const resp = await apifetchAsync(url, { 'pause': '' }, 'PUT', 'Toggling auto-pause');
+    setPause(resp)
+    console.log('Response:', resp)
+}
+
+function isPaused(paused) {
+    console.log('Pause message was received')
+    const paused_div = document.getElementById('paused')
+    if (paused === true) {
+        paused_div.classList.remove('hidden')
+    } else {
+        paused_div.classList.add('hidden')
+    }
+}
+
+async function forceStart(el, session_id) {
+    console.log(el.dataset.action)
+    const run_status = await guarded(el, () => sessionControl(el, session_id));
+    console.log(run_status)
+}
+
+async function forceStaffActions(el, session_id) {
+    const action = el.dataset.action;
+    console.log(`Running ${action}`)
+    const data = await guarded(el, () =>
+        apifetchAsync(`/api/sessions/${session_id}/${action}/`, null, 'POST', 'Running ' + action));
+    console.log(data)
+}
+
+function setPause(data) {
+    const pause = document.getElementById('pause')
+    if (!pause) return;
+    console.log(data.pause)
+    const on = data.pause === true;
+    pause.classList.toggle('active', on); 
+    pause.setAttribute('aria-pressed', on);
+}
+
+async function continueRun(el, session_id) {
+    const action = el.dataset.action;
+    guarded(el, async () => {
+        const resp = await apifetchAsync(`/api/sessions/${session_id}/continue_run/`,
+                                         { continue: action }, 'PUT', 'Continuing or skipping');
+        isPaused(resp);
+        console.log('Response: ', resp)
+    }, el.closest('#paused').querySelectorAll('button'));
+}
+
+async function sessionControl(el, session_id) {
+    const all = document.querySelectorAll('#sessionControlsMenu .dropdown-item:not(.item-error)');
+    const action = el.dataset.action
+    const screen_mode = el.dataset.mode
+    // let url = `/api/sessions/${session_id}/run_session/`;
+    var r = confirm(`Do you want to ${action} this session?`);
+    if (!r) return;
+
+    let ok = false;
+    await guarded(el, async () => {
+        let requestData = { 'start': action === 'start', 'screening_mode': screen_mode };
+        await apifetchAsync(`/api/sessions/${session_id}/run_session/`, requestData, "POST", message=`${action} session`);
+        ok = true;
+    }, all);
+    if (!ok) return;
+    all.forEach(b => b.disabled = (b.dataset.action === action));
+}
+
 function updateSessionStatus(event) {
-    const element = document.getElementById('start-button');
-    if (!element) {
-        console.warn('start-button not found; skipping button state update');
-        updateSessionStatusPill(event); // still update the pill even if the button's missing
-        return;
-    }
-    console.log('Session status received:', event.status)
-
-    const isRunning = event.status === 'running';
-
-    // Toggle button styles and update value/text
-    element.classList.toggle('btn-outline-danger', isRunning);
-    element.classList.toggle('btn-outline-primary', !isRunning);
-    element.value = isRunning ? 'stop' : 'start';
-    element.innerHTML = isRunning ? 'Stop' : 'Start';
-
-    // Force an attribute update to ensure it registers correctly
-    element.setAttribute("value", isRunning ? "stop" : "start");
-
-    let dropdown = document.querySelector(".dropdown-menu");
-    if (element.value === "stop"){
-            dropdown.style.display = "none";
-    }
-
-    updateSessionStatusPill(event);
+    const all = document.querySelectorAll('#sessionControlsMenu .dropdown-item:not(.item-error)');
+    const action = event.status === 'running' ? 'start' : 'stop';
+    all.forEach(b => b.disabled = (b.dataset.action === action));
 }
 
 function updateSessionStatusPill(data) {
-    if (!data || !data.status) {
-        $('#sessionStatus').html('No process').css('color', '').css('text-transform', '');
-        $('#sessionStatusIcon').css('color', '').removeClass('bi-circle-fill').addClass('bi-circle');
-        $('#sessionStatusIcon').closest('.badge-pill').css('border-color', '').css('--pill-color', '');
+    const pill = $('#sessionStatus');
 
-        $('#sessionPID').html('PID: --');
-        $('#sessionStartTime').html('Start: --');
-        $('#sessionEndTime').html('End: --');
-        $('#sessionInfoIcon').removeClass('bi-circle-fill').addClass('bi-circle');
+    if (!data || !data.status) {
+        pill.css('background-color', '');          // back to the stylesheet default
         return;
     }
 
     const sessionStatusColorMap = {
-        'complete':  '#28a745',
-        'finished':  '#28a745',
-        'running':   'var(--bs-primary)',
-        'error':     '#dc3545',
-        'killed':  'var(--bs-red)',
-        'stopped':    'var(--bs-orange)',
+        'complete': '#28a745',
+        'finished': '#28a745',
+        'running':  'var(--bs-primary)',
+        'error':    '#dc3545',
+        'killed':   'var(--bs-red)',
+        'stopped':  'var(--bs-orange)',
     };
     const color = sessionStatusColorMap[data.status] || 'var(--bs-secondary)';
+    pill.css('background-color', color)
+        .css('border-color', color);
+}
 
-    $('#sessionStatus').html(`${data.status}`)
-        .css('color', color)
-        .css('text-transform', 'uppercase');
-    $('#sessionStatusIcon').css('color', color).removeClass('bi-circle').addClass('bi-circle-fill');
-    $('#sessionStatusIcon').closest('.badge-pill')
-        .css('border-color', color)
-        .css('--pill-color', color);
+function appendActivity(data) {
+    const list = document.getElementById('activityTimeline');
+    if (!list || !data || !data.status) return;
 
-    if (data.status === 'running') {
-        $('#sessionPID').html(`PID: ${data.process_pid ?? '--'}`);
-        $('#sessionStartTime').html(`Start: ${formatSessionDate(data.update_time)}`);
-        $('#sessionInfoIcon').removeClass('bi-circle').addClass('bi-circle-fill');
-    } else {
-        $('#sessionEndTime').html(`End: ${formatSessionDate(data.update_time)}`);
+    const key = `${data.object_type ?? ''}|${data.status}|${data.update_time}`;
+    if (list.querySelector(`[data-key="${CSS.escape(key)}"]`)) return;   // already shown (reconnect replay)
+
+    document.getElementById('activityEmpty')?.remove();
+    list.querySelector('.is-current')?.classList.remove('is-current');
+
+    const li = document.createElement('li');
+    li.className = 'activity-node is-current';
+    li.dataset.key = key;
+    li.innerHTML =
+        '<span class="activity-dot"><i class="bi bi-clock"></i></span>' +
+        '<div class="activity-label"></div>' +
+        '<div class="activity-time text-body-secondary"></div>';
+    li.querySelector('.activity-label').textContent = activityLabel(data);
+    li.querySelector('.activity-time').textContent  = formatSessionDate(data.update_time);
+    list.appendChild(li);
+
+    list.parentElement.scrollLeft = list.parentElement.scrollWidth;       // keep the newest node in view
+}
+
+function activityLabel(data) {
+    const type = data.object_type;
+    if (!type) {                                         // old-style events: just show the status
+        if (data.status === 'signal_send') return 'Session paused';
+        if (data.status === 'signal_received') return 'Session resumed';
+        if (TERMINAL_STATUSES.includes(data.status)) return `Session finished with status: ${data.status}`
+        return `Session status: ${data.status}`;
+    }                      
+
+    const parts = type.split(':');
+    const xx = parts[0];
+
+    if (xx === 'PR') {                                   // PR:<name>
+        const name = parts.slice(1).join(':');
+        var process = name ? `process ID: ${name}` : '';
+        const state = TERMINAL_STATUSES.includes(data.status) ? 'finished' : 'started';
+        return `Session ${state} with status: ${data.status}, ${process}`;
     }
+
+    if (xx === 'GR') {                                   // GR:<S|E>:<name>
+        const y = parts[1];
+        const name = parts.slice(2).join(':');
+        if (y === 'S') return `Grid ${name} is started`;
+        if (y === 'E') return `Grid ${name} is completed`;
+    }
+
+    return `Session status: ${data.status}`;      // unknown format: fall back rather than show nothing
 }
 
 function formatSessionDate(value) {
@@ -262,83 +249,89 @@ function formatSessionDate(value) {
     return date.toLocaleString('en-CA', { 'localeMatcher': 'lookup', 'hour12': false });
 }
 
-function updateMicroscopeBusyAlert(status) {
-    const alertContainer = document.getElementById('microscope-busy-self-alert');
-    if (!alertContainer) return;
-    console.log("Banner update after new status received", status, TERMINAL_STATUSES.includes(status))
-
-    if (TERMINAL_STATUSES.includes(status)) {
-        alertContainer.classList.add('d-none');
-        alertContainer.classList.remove('d-flex');
-    } else {
-        alertContainer.classList.remove('d-none');
-        alertContainer.classList.add('d-flex');
-    }
+function buildDeleteCard(label) {
+    const wrap = document.createElement('div');
+    wrap.className = 'card';
+    wrap.innerHTML = `
+        <div class="card-header p-2 d-flex align-items-center justify-content-between">
+            <h6 class="mb-0">Delete session</h6>
+            <button type="button" class="btn-close btn-sm" data-role="cancel" aria-label="Close"></button>
+        </div>
+        <div class="card-body p-2">
+            Are you sure you want to delete <strong data-role="label"></strong>?
+            This cannot be undone.
+            <div class="text-danger small mt-2 d-none" data-role="error"></div>
+        </div>
+        <div class="card-footer p-2 d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-sm btn-secondary" data-role="cancel">Cancel</button>
+            <button type="button" class="btn btn-sm btn-danger" data-role="confirm">Delete</button>
+        </div>`;
+    // textContent (not innerHTML) so a session label can never inject markup
+    wrap.querySelector('[data-role="label"]').textContent = label;
+    return wrap;
 }
 
-function updateMicroscopeNewSessionAlert(newSessionId) {
-    const alertContainer = document.getElementById('microscope-busy-other-alert');
-    const actionButtonsContainer = document.getElementById('session-action-buttons');
+function deleteCurrentSession(btn) {
+    // second click on the button closes the popover
+    const existing = bootstrap.Popover.getInstance(btn);
+    if (existing) { existing.hide(); return; }
 
-    // this page's session was just displaced by newSessionId -- show the busy banner
-    if (alertContainer) {
-        const link = alertContainer.querySelector('.alert-link');
-        if (link) {
-            link.href = `/run/session/${newSessionId}/`;
+    const { session_id, session_label } = btn.dataset;
+    const card = buildDeleteCard(session_label);
+
+    const pop = new bootstrap.Popover(btn, {
+        placement: 'bottom',
+        trigger: 'manual',          // we control open/close
+        html: true,
+        sanitize: false,            // default sanitizer strips <button>
+        container: 'body',
+        customClass: 'delete-popover',
+        content: card,
+    });
+
+    const outsideClick = e => {
+        const tip = pop.tip;
+        if (tip && !tip.contains(e.target) && !btn.contains(e.target)) pop.hide();
+    };
+
+    btn.addEventListener('shown.bs.popover', () => {
+        // defer so the click that opened it doesn't immediately close it
+        setTimeout(() => document.addEventListener('click', outsideClick), 0);
+    }, { once: true });
+
+    btn.addEventListener('hidden.bs.popover', () => {
+        document.removeEventListener('click', outsideClick);
+        pop.dispose();              // next click rebuilds a fresh card
+    }, { once: true });
+
+    card.querySelectorAll('[data-role="cancel"]').forEach(b =>
+        b.addEventListener('click', () => pop.hide()));
+
+    const confirmBtn = card.querySelector('[data-role="confirm"]');
+    const errorEl = card.querySelector('[data-role="error"]');
+    const cardButtons = [...card.querySelectorAll('button')];
+
+    confirmBtn.addEventListener('click', async () => {
+        errorEl.classList.add('d-none');
+        card.querySelectorAll('button').forEach(b => b.disabled = true);
+
+        const result = await guarded(confirmBtn, () =>
+            apifetchAsync(
+                `/sessions_history/sessions/${session_id}/delete/`,
+                null,
+                'DELETE',
+                `Deleting ${session_label}...`
+            ),
+            cardButtons
+        );
+        if (result?.redirect_url) {
+            window.location.href = result.redirect_url;   // server says where to go next
+            return;
         }
-        alertContainer.classList.remove('d-none');
-        alertContainer.classList.add('d-flex');
-    }
+        errorEl.textContent = result?.data?.detail || result?.data?.error
+            || 'Could not delete the session. Please try again.';
+        errorEl.classList.remove('d-none');
+        });
 
-    // this page is no longer "set up" -- hide the action buttons
-    if (actionButtonsContainer) {
-        actionButtonsContainer.classList.add('d-none');
-    }
+    pop.show();
 }
-
-$(document).ready(function () {
-    $(document).on("click", ".session-toggle, .screening-type", async function (e) {
-    const startButton = document.getElementById("start-button");
-    if (!startButton) {
-      console.error("Start button not found!");
-      return;
-    }
-
-    const isStarting = startButton.getAttribute("value") === "start";
-
-    // If this click came from the toggle button while in "start" mode,
-    // it's just opening the dropdown — do nothing.
-    if ($(this).hasClass("session-toggle") && isStarting) {
-      return;
-    }
-
-    const screeningMode = isStarting ? $(this).data("mode") === true : null;
-    console.log("Mode:", isStarting ? "Start" : "Stop",
-      "Screening:", screeningMode ? "Atlas Only" : "Full Screening");
-
-    try {
-      const run_status = await startSession(isStarting, screeningMode);
-      console.log("Session Status:", run_status);
-    } catch (error) {
-      console.error("Error in session start/stop:", error);
-    }
-  });
-});
-
-$('#force-start-button').on('click', async function () {
-    console.log(this)
-    let val = (this.value === "start");
-    run_status = await startSession(val);
-})
-
-$('#removeLockButton, #forceKill').on('click', async function () {
-    console.log(`Running ${this.value}`)
-    let url = `/api/sessions/${session_id}/${this.value}/`
-    data = await apifetchAsync(url, null, 'POST', 'Removing microscope lock file')
-    console.log(data)
-})
-
-// $('#stop-button').on('click', function () { start(start = false);is_running=false; checkIsRunning()})
-$('#pause').on('click', function () { togglePause() })
-$('#continue-next, #continue').on('click', function () { console.log(this, this.value); continueRun(this.value) })
-

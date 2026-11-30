@@ -8,12 +8,14 @@ from zoneinfo import ZoneInfo
 from datetime import datetime
 from pathlib import Path
 import pandas as pd
+from urllib.parse import urlencode
 
 from django.shortcuts import render
 from django.db.models import Q, Prefetch, Avg, Max, Min, Count, Case, When, Value, CharField
 from django.http import HttpResponse
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -107,7 +109,7 @@ class SessionsListView(APIView):
                         grid_bad=Count("autoloadergrid__quality", filter=Q(autoloadergrid__quality='bad'))
                     ).annotate(
                         session_type=Case(
-                            When(avg_holes_per_square=0, then=Value('collection')),
+                            When(avg_holes_per_square=-1, then=Value('collection')),
                             When(avg_holes_per_square__isnull=True, then=Value('unknown')),
                             default=Value('screening'),
                             output_field=CharField()
@@ -231,10 +233,10 @@ class SessionDetailExportView(APIView):
             response["Content-Disposition"] = f'attachment; filename="{zip_name}.zip"'
             return response
         except EmptySessionError:
-                    return Response(
-                                {"detail": "No files were generated for this session."},
-                                status=status.HTTP_404_NOT_FOUND,
-                            )
+            return Response(
+                        {"detail": "No files were generated for this session."},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
         except Exception:
             logger.exception(f"export_session raised while exporting session {session_id}")
             return Response(
@@ -255,11 +257,25 @@ class SessionDeleteView(APIView):
     def delete(self, request, session_id, *args, **kwargs):
         session = get_object_or_404(ScreeningSession, pk=session_id)
         self.check_object_permissions(request, session)
-
+        if session.process_set.filter(status='running').exists():
+            return Response(
+                        {"detail": "Running session can't be deleted."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+        siblings = ScreeningSession.objects.filter(group=session.group).exclude(pk=session.pk).order_by("-creation_time")
+        other = (siblings.filter(creation_time__lt=session.creation_time).order_by("-creation_time").first()
+                or siblings.order_by("creation_time").first())
+        if other:
+            params = {'tab': 'session', 'session_id': other.session_id, 'group': session.group.id}
+        else:
+            params = {'group': session.group.id}
+        redirect_url = f"{reverse('browser')}?{urlencode(params)}"
         self._backup_session_before_delete(session)
         session.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
-        
+        return Response(
+            {"redirect_url": redirect_url},
+            status=status.HTTP_200_OK
+            )
 
     def _delete_session_files(self, session):
         session_dir = Path(session.directory)

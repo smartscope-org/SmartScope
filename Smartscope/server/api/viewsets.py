@@ -142,6 +142,22 @@ class ExtraActionsMixin:
         response = FileResponse(img, content_type='image/*', as_attachment=True, filename=name)
         return response
 
+    @ action(detail=True, methods=['get'])
+    def image(self, request, **kwargs):
+        """Serve a target's png/webp or CTF image inline so cards can load it lazily by URL."""
+        kind = request.query_params.get('kind', 'png')
+        instance = self.get_object()
+        getters = {'png': lambda: instance.png, 'ctf': lambda: instance.ctf_img}
+        if kind not in getters:
+            return Response(dict(detail=f'Unknown image kind {kind}'), status=rest_status.HTTP_400_BAD_REQUEST)
+        path = str(getters[kind]())
+        if not os.path.isfile(path):
+            return Response(dict(detail='Image not found'), status=rest_status.HTTP_404_NOT_FOUND)
+        content_type = 'image/webp' if path.lower().endswith('.webp') else 'image/png'
+        response = FileResponse(open(path, 'rb'), content_type=content_type)
+        response['Cache-Control'] = 'private, max-age=86400'
+        return response
+
 
 
 
@@ -306,8 +322,7 @@ class ScreeningSessionsViewSet(viewsets.ModelViewSet, GeneralActionsMixin,):
     def run_session(self, request, **kwargs):
         self.object = self.get_object()
         data = request.data
-        screening_mode_value = data.get('screening_mode', 'false') if data.get('screening_mode', 'false') else 'false'
-        screening_mode = str(screening_mode_value).lower() in ['true', '1']
+        screening_mode = str(data.get('screening_mode', 'false')).lower() in ['true', '1']
 
         if 'start' in data.keys() and not viewer_only(request.user):
             process_init = process = self.object.process_set.first()
@@ -398,37 +413,22 @@ class ScreeningSessionsViewSet(viewsets.ModelViewSet, GeneralActionsMixin,):
             out, err = send_to_worker(self.object.microscope_id.worker_hostname, self.object.microscope_id.executable,
                                       arguments=['continue_run', data['continue'], str(self.object.directory)], communicate=True)
             out = out.decode("utf-8").strip().split('\n')[-1]
-            broadcast_session_status(self.object.session_id, 'signal_received', 'pause')
+            broadcast_session_status(self.object.session_id, 'signal_received', 'pause', timezone.now())
             return Response(json.loads(out))
-
-    @ action(detail=True, methods=['get'])
-    def get_logs(self, request, **kwargs):
-        self.object = self.get_object()
-        logger.info('Fetching logs')
-        # check_output, err = send_to_worker(self.object.microscope_id. worker_hostname,
-                                        #    self.object.microscope_id.executable, arguments=['check_pause', self.object.microscope_id.pk, self.object.session_id], communicate=True)
-        # logger.debug(f'Check pause output: {check_output}')
-        # check_output = json.loads(check_output.decode("utf-8").strip().split('\n')[-1])
-        check_output = check_pause(self.object.microscope_id.pk, self.object.session_id)
-        disk_status = disk_space(settings.AUTOSCREENDIR)
-        out = read_file(self.object.directory, 'run.out', start_line=-100)
-        proc = read_file(self.object.directory, 'proc.out', start_line=-100)
-        # queue = read_file(self.object.directory, 'queue.txt')
-
-        return Response(dict(out=out, proc=proc, disk=disk_status, **check_output))
 
     @ action(detail=True, methods=['post'], )
     def force_kill(self, request, **kwargs):
         self.object = self.get_object()
-        logger.info('stopping')
-        broadcast_session_status(self.object.session_id, 'killed', 'update')
-        out, err = send_to_worker(self.object.microscope_id.worker_hostname, 'pkill', arguments=['-f', self.object.pk])
-        term_time = timezone.now()
         process = self.object.process_set.first()
+        logger.info('stopping')
+        broadcast_session_status(self.object.session_id, 'killed', 'update', timezone.now())
+        out, err = send_to_worker(self.object.microscope_id.worker_hostname, 'pkill', 
+                                  arguments=['-f', self.object.pk], communicate=True)
+        term_time = timezone.now()
         process.status = 'killed'
         process.end_time = term_time
         process.save()
-        broadcast_session_status(self.object.session_id, 'stopped', 'update', term_time)
+        broadcast_session_status(self.object.session_id, 'stopped', 'update', term_time, f'PR:{process.PID}')
         return Response(dict(out=out, err=err))
 
     @ action(detail=True, methods=['post'], )
@@ -804,11 +804,12 @@ class HoleModelViewSet(viewsets.ModelViewSet, GeneralActionsMixin, ExtraActionsM
         obj = self.get_object()
         self.renderer_classes = [TemplateHTMLRenderer]
 
+        base_qs = HighMagModel.objects.select_related('hole_id', 'grid_id__session_id')
         if obj.bis_group is None:
-            queryset = list(HighMagModel.objects.filter(hole_id=kwargs['pk'], status='completed'))
+            queryset = list(base_qs.filter(hole_id=kwargs['pk'], status='completed'))
         else:
-            queryset = list(HighMagModel.objects.filter(grid_id=obj.grid_id,
-                                                        hole_id__bis_group=obj.bis_group, status='completed').order_by('hole_id__number','number'))
+            queryset = list(base_qs.filter(grid_id=obj.grid_id,
+                                           hole_id__bis_group=obj.bis_group, status='completed').order_by('hole_id__number','number'))
         context = {}
         classifier = get_request_param(request, 'squareMethod', 'Micrographs curation')
         logger.info(f'Loading HighMag cards with \'{classifier}\' classifier')
@@ -816,7 +817,9 @@ class HoleModelViewSet(viewsets.ModelViewSet, GeneralActionsMixin, ExtraActionsM
         response_context= dict(cards=[])
         for hole in queryset:
             context['hole']=hole
-            context['svg'] = hole.svg().as_svg()
+            # images are referenced by URL and lazy-loaded by the browser instead of base64-embedded
+            context['svg'] = hole.svg(href=hole.image_url('png')).as_svg()
+            context['ctf_url'] = hole.image_url('ctf')
             response_context['cards'].append(render_to_string('holecard.html',context))
         resp = SimpleTemplateResponse(context=response_context, content_type='text/html', template='holecards.html')
         logger.debug(resp)

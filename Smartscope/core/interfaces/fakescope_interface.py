@@ -41,6 +41,9 @@ class FakeScopeInterface(MicroscopeInterface):
 
     def eucentricity_by_focus(self):
         pass
+    
+    def delay(self, delay:int=1, units:str='s'):
+        pass
 
     def call(self, script):
         self.logger.info(f'Calling {script}')
@@ -87,6 +90,10 @@ class FakeScopeInterface(MicroscopeInterface):
 
     def realign_to_square(self):
         return super().realign_to_square()
+
+    def find_square_center_microns(self):
+        # No real stage: the square is always where we left it, so re-registration sees zero shift.
+        return 0.0, 0.0
 
     def atlas(self, size, file=''):
         self.logger.info('Running atlas.')

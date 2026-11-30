@@ -208,6 +208,10 @@ class SerialemInterface(MicroscopeInterface):
         self.logger.info(f'Resetting stage to center.')
         sem.TiltTo(0)
         sem.MoveStageTo(0,0,0)
+        
+    def delay(self, delay:int=1, units:str='s'):
+        self.logger.info(f'Delaying for {delay} {units}')
+        sem.Delay(delay, units)
 
     def remove_slit(self):
         if not self.detector.energyFilter:
@@ -280,9 +284,11 @@ class SerialemInterface(MicroscopeInterface):
         
 
     def square(self, file=''):
-        # self.set_square_mag_optics()
+        self.set_square_mag_optics() # Rado
         self.checkDewars()
         self.checkPump()
+        sem.Search() # Rado - to prevent image blur - the first image is always blurred for some reason
+        sem.Delay(2, 's') # Rado
         sem.Search()
         self.save_image(file)
         self.logger.info('Square acquisition finished')
@@ -330,12 +336,12 @@ class SerialemInterface(MicroscopeInterface):
     def find_square_center_microns(self):
         sem.Search()
         sem.Delay(0.2, 's')
-        square, shape_x, shape_y, _, _, _ = self.buffer_to_numpy()
+        square, shape_x, shape_y, binning, _, _ = self.buffer_to_numpy() # Rado
         _, square_center, _ = find_square(square)
         im_center = (square.shape[1] // 2, square.shape[0] // 2)
         diff = square_center - np.array(im_center)
         self.logger.info(f'Found square center: {square_center}. Image-shifting by {diff} pixels')
-        sem.ImageShiftByPixels(int(diff[0]), -int(diff[1]))
+        sem.ImageShiftByPixels(int(binning*diff[0]), -int(binning*diff[1])) # Rado - ImageShiftByPixels shifts in unbinned pixels!
         shift = sem.ReportImageShift()[-2:]
         return shift
 
@@ -346,12 +352,12 @@ class SerialemInterface(MicroscopeInterface):
             self.logger.info('Running square realignment')
             sem.Search()
             sem.Delay(0.2, 's')
-            square, shape_x, shape_y, _, _, _ = self.buffer_to_numpy()
+            square, shape_x, shape_y, binning, _, _ = self.buffer_to_numpy() # Rado
             _, square_center, _ = find_square(square)
             im_center = (square.shape[1] // 2, square.shape[0] // 2)
             diff = square_center - np.array(im_center)
             self.logger.info(f'Found square center: {square_center}. Image-shifting by {diff} pixels')
-            sem.ImageShiftByPixels(int(diff[0]), -int(diff[1]))
+            sem.ImageShiftByPixels(int(binning*diff[0]), -int(binning*diff[1])) # Rado - ImageShiftByPixels shifts in unbinned pixels!
             sem.ResetImageShift()
             if max(diff) < max(square.shape) // 4:
                 self.logger.info('Done.')
@@ -402,12 +408,12 @@ class SerialemInterface(MicroscopeInterface):
         while True:
             sem.View()
             self.logger.info('Running square realignment')
-            square, shape_x, shape_y, _, _, _ = self.buffer_to_numpy()
+            square, shape_x, shape_y, binning, _, _ = self.buffer_to_numpy() # Rado
             _, square_center, _ = find_square(square)
             im_center = (square.shape[1] // 2, square.shape[0] // 2)
             diff = (square_center - np.array(im_center))*2
             self.logger.info(f'Found square center: {square_center}. Image-shifting by {diff} pixels')
-            sem.ImageShiftByPixels(int(diff[0]), -int(diff[1]))
+            sem.ImageShiftByPixels(int(binning*diff[0]), -int(binning*diff[1])) #  Rado - ImageShiftByPixels shifts in unbinned pixels!
             sem.ResetImageShift()
             shift_lenght_in_pixels = np.linalg.norm(diff)
             max_image_size = np.max(square.shape)
@@ -432,7 +438,7 @@ class SerialemInterface(MicroscopeInterface):
         return sem.ReportAlignShift()
     
     def align_to_coord(self, coord):
-        sem.ImageShiftByPixels(coord[0], -coord[1])
+        sem.ImageShiftByPixels(coord[0], -coord[1])  # Rado - the binning has to be multiplied in protocol_commands.py
         sem.ResetImageShift()
         return sem.ReportStageXYZ()
     
@@ -547,9 +553,44 @@ class SerialemInterface(MicroscopeInterface):
             """
         )
         sem.ConnectToSEM(self.microscope.port, self.microscope.ip)
+        self.start_live_view()
         sem.SetDirectory(self.microscope.directory)
         sem.ClearPersistentVars()
         sem.AllowFileOverwrite(1)
+
+    def start_live_view(self):
+        """Has SerialEM share each new image and start the watcher that publishes
+        them for the web UI. Set live_view to false in the microscope's settings
+        file to leave it off.
+
+        Never raises: the live view must not keep a session from starting.
+        """
+        try:
+            from Smartscope.core.live_view import install_watcher
+            settings = self.additional_settings or {}
+            enabled = settings.get('live_view', True) if isinstance(settings, dict) else getattr(settings, 'live_view', True)
+            if not enabled:
+                return
+            # Older versions answer an unknown property with a message box.
+            if not sem.IsVersionAtLeast('40300', '20260304'):
+                logger.info('Live view is off: it needs a SerialEM 4.3 beta built on or after 4 March 2026.')
+                return
+            # SerialEM writes its image list where it was started, which is only
+            # readable before SetDirectory and is usually where the settings file is.
+            started_in = [sem.ReportDirectory()]
+            try:
+                settings_file = sem.ReportSettingsFile()
+                if not isinstance(settings_file, str):
+                    settings_file = settings_file[0]
+                started_in.append(str(PureWindowsPath(settings_file).parent))
+            except Exception as err:
+                logger.debug(f'Could not read the SerialEM settings file location: {err}')
+            watcher = install_watcher(self.microscope.scopePath, self.microscope.directory, started_in)
+            sem.SetProperty('SaveNewImageToShrMem', 1)
+            sem.CreateProcess(watcher)
+            logger.info(f'Live view started with {watcher}')
+        except Exception as err:
+            logger.warning(f'Could not start the live view: {err}')
 
     def setup(self, saveframes:bool, frames_dir:str='', framesName=None):
         if saveframes:
@@ -610,6 +651,9 @@ class SerialemInterface(MicroscopeInterface):
             
             if slot_status == -1:
                 raise ValueError(f'SerialEM return an error when reading slot {position} of the autoloader.')
+            # Tells run_grid whether the grid actually moved, so a grid that was already
+            # on the stage is not re-registered again.
+            self.cartridge_loaded = slot_status == 1
             if slot_status == 1:
                 self.logger.info(f'Autoloader position is occupied')
                 self.logger.info(f'Loading grid {position}')
@@ -790,9 +834,9 @@ class SerialemInterface(MicroscopeInterface):
         y_size_um = y_size * pixel_size / 1000
         return x_size_um, y_size_um
     
-    def set_medium_mag_size_mini_montage(self, hole_pitch_um:float=2.5):
+    def set_medium_mag_size_mini_montage(self, hole_pitch_um:float=2.5, n_pitches:float=4):
         x_size_um, y_size_um = self.check_medium_mag_size(hole_pitch_um)
-        size_to_set_um = hole_pitch_um * 4
+        size_to_set_um = hole_pitch_um * n_pitches
         num_tiles_x = max(1, math.ceil(size_to_set_um / x_size_um))
         num_tiles_y = max(1, math.ceil(size_to_set_um / y_size_um))
         self.logger.info(f'Medium mag FoV is {x_size_um:.2f} x {y_size_um:.2f} um. Mini montage size: {num_tiles_x} x {num_tiles_y} tiles.')

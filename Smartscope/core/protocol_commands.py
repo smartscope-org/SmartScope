@@ -302,7 +302,7 @@ def alignToHoleNoTemplate(scope,params,instance, content:Dict, *args, **kwargs):
     while iteration < 2:
         scope.acquire_medium_mag()
         pixel_size = scope.get_image_settings()
-        image, _, _, _, _, pixel_size = scope.buffer_to_numpy()
+        image, _, _, binning, _, pixel_size = scope.buffer_to_numpy() # Rado
         print(f'Pixel size is {pixel_size:.3f}')
         montage = BaseImage('recentering')
         montage.image = image
@@ -318,7 +318,7 @@ def alignToHoleNoTemplate(scope,params,instance, content:Dict, *args, **kwargs):
             break
         iteration += 1
         print(f'Aligning to hole and retrying.')
-        scope.align_to_coord(coords_from_center[closest_index])
+        scope.align_to_coord(binning*coords_from_center[closest_index]) # Rado multiply the coordinates by the binning
 
 def findHoleGeometry(scope,params,instance, content:Dict, *args, **kwargs):
     from Smartscope.core.grid.finders import find_targets
@@ -436,24 +436,32 @@ def reregisterMediumMag(scope:MicroscopeInterface,params,instance, content:Dict,
     return(new_stage_x, new_stage_y)
 
 def reregisterMediumMagFiducial(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
-    from Smartscope.core.grid.run_io import get_file_and_process
-    grid = instance.grid_id
-    pitch = grid.holeType.pitch
-    num_tiles_x, num_tiles_y = scope.set_medium_mag_size_mini_montage(hole_pitch_um=pitch)
-    im_file = f'raw/register_fiducial_{instance.pk}.mrc'
-    if max(num_tiles_x, num_tiles_y) == 1:
-        scope.acquire_medium_mag(file=im_file)
-    else:
-        scope.medium_mag_montage((num_tiles_x, num_tiles_y), file=im_file)
+    """[v1, method 'yolo'] Re-registers a square after grid reloading without going back to low mag.
 
-    microscope_id = grid.session_id.microscope_id
-    montage = get_file_and_process(
-        raw=im_file,
-        name=f'medium_mag_fiducial_{instance.pk}',
-        directory=microscope_id.scope_path,
-        force_reprocess=True
-    )
-    ###NEED TO CONTINUE HERE.
+    Images a junk anchor of the square at medium mag and registers the image onto the original
+    square image by matching YOLO junk detections on both images.
+    Returns an (old, new) stage coordinate pair or None.
+    """
+    from Smartscope.core.reregistration.reregister import reregister_square_at_anchor, register_medium_to_square
+    return reregister_square_at_anchor(scope, instance, content, 'reregister_fiducial', register_medium_to_square)
+
+
+def reregisterMediumMagJunkXcorr(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
+    """[v2, method 'junk_xcorr'] Re-registers a square after grid reloading without going back to low mag.
+
+    Images a junk anchor of the square at medium mag and locates the image in the original
+    square image by cross-correlation.
+    Returns an (old, new) stage coordinate pair or None.
+    """
+    from Smartscope.core.reregistration.reregister import reregister_square_at_anchor, register_medium_to_square_xcorr
+    return reregister_square_at_anchor(scope, instance, content, 'reregister_xcorr', register_medium_to_square_xcorr)
+
+
+def delay(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
+    delay = content.get('delay', 1)
+    units = content.get('units', 's')
+    logger.info(f'Delaying for {delay} {units}')
+    scope.delay(delay, units)
 
 
 def reregisterSearchMag(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
@@ -548,6 +556,8 @@ protocolCommandsFactory = dict(
     resetState=resetState,
     reregisterMediumMag=reregisterMediumMag,
     reregisterSearchMag=reregisterSearchMag,
+    reregisterMediumMagFiducial=reregisterMediumMagFiducial,
+    reregisterMediumMagJunkXcorr=reregisterMediumMagJunkXcorr,
     openColumnValve=openColumnValve,   
     callOnModeChange=callOnModeChange, 
     setupSerialEM=setupSerialEM,

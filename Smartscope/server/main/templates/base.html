@@ -24,9 +24,11 @@
     
     <!-- Smartscope -->
     <link rel=" stylesheet" href="{% static 'base.css' %}">
+    <link rel=" stylesheet" href="{% static 'session.css' %}">
     <link rel=" stylesheet" href="{% static 'reports.css' %}">
     <!-- <link rel=" stylesheet" href="{% static 'base/bootstrap-icons-1.7.2/bootstrap-icons.css' %}"> -->
     <script src="{% static 'session_websocket.js' %}"></script>
+    <script src="{% static 'run_session.js' %}"></script>
     <script src="{% static 'base.js' %}"></script>
     <!-- Ag-Grid functionality -->
     <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@31/dist/ag-grid-community.min.js"></script>
@@ -62,7 +64,7 @@
             </div>
         </div>
 
-        <div class="mx-2 d-flex justify-content-end"><button id='clearAlerts' class="btn btn-light" data-bs-toggle="tooltip" data-placement="left" title="Clear all alerts" onclick="$('#loadingMessages').html('')"><i class="bi bi-x-circle"></i></button></div>
+        <div class="mx-4 d-flex justify-content-end"><button id='clearAlerts' class="btn btn-light" data-bs-toggle="tooltip" data-placement="left" title="Clear all alerts" onclick="$('#loadingMessages').html('')"><i class="bi bi-x-circle"></i></button></div>
     
     </div>
 

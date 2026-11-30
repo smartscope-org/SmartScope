@@ -10,6 +10,7 @@ from .serialem_interface import SerialemInterface, CartridgeLoadingError
 from .microscope_interface import Apertures
 from .microscope import Microscope
 logger = logging.getLogger(__name__)
+
 class JEOLDefaultApertures(Apertures):
     CONDENSER:int=1
     OBJECTIVE:int = 2
@@ -19,8 +20,10 @@ class JEOLExtraApertures(Apertures):
     CONDENSER_2:int=1
     OBJECTIVE:int = 2
     OBJECTIVE_LOWER:int = 3
+    
 class JEOLadditionalSettings(BaseModel):
     transfer_cartridge_path: str = r'C:\Program Data\SerialEM\PyTool\Transfer_Cartridge.bat'
+    
 class JEOLmicroscope(Microscope):
     @property
     def atlas_lens_file(self):
@@ -37,11 +40,13 @@ class JEOLmicroscope(Microscope):
     @property
     def high_mag_lens_file(self):
         return str(Path(self.scopePath, 'reference', 'high_mag_lenses.json'))
+    
 class JEOLSerialemInterface(SerialemInterface):
     additional_settings: JEOLadditionalSettings = JEOLadditionalSettings()
     microscope: JEOLmicroscope
     apertures: Apertures = None
     # record_mag: int = 0
+    
     def load_lens_data(self, file:str):
         with open(file, 'r') as f:
             data = json.load(f)
@@ -49,6 +54,7 @@ class JEOLSerialemInterface(SerialemInterface):
         for lens, value in data.items():
             self.logger.debug(f"Loading lens data for {lens}: {value}")
             sem.PluginAllDoubles("JEOL", f"SetDec{lens}", *value)
+            
     def save_lens_data(self, file:str):
         data = {}
         for lens in ['GunA1', 'GunA2', 'SpotA', 'CLA1', 'CLA2', 'FLA1', 'FLA2', 'CLs', 'OLs', 'IS1', 'IS2', 'PLA']:
@@ -59,12 +65,14 @@ class JEOLSerialemInterface(SerialemInterface):
         
     def checkPump(self, wait=30):
         pass
+    
     def checkDewars(self, wait=30):
         while True:
             if sem.AreDewarsFilling() == 0:
                 return
             self.logger.info(f'LN2 is refilling, waiting {wait}s')
             time.sleep(wait)
+            
     def go_to_highmag(self):
         if self.record_mag == 0:
             raise ValueError('Record mag not set. It should be set in the setup method.')
@@ -73,57 +81,79 @@ class JEOLSerialemInterface(SerialemInterface):
     def set_atlas_optics(self):
         if self.state.current_mag == 'atlas':
             return
+        self.logger.info(f'Switching to Atlas optics state')
         sem.SetLowDoseMode(1)
         sem.GoToLowDoseArea('R')
         sem.Delay(3, 's')
-        #sem.SetLowDoseMode(0) #add by FM
-        #Need a round of square mag cycling here
-        sem.Delay(3, 's') #add byf FM
-        sem.GoToLowDoseArea('S')  #add by FM
-        sem.SetLowDoseMode(0) #add by FM
-        sem.Delay(3, 's') #add by FM
+        if self.state.current_mag == 'square': # Rado for lens relaxation
+            sem.Delay(10, 's')
+        sem.SetLowDoseMode(0)
         sem.SetMag(self.atlas_settings.mag)
-        # sem.Delay(3, 's')
+        sem.Delay(13, 's') # Rado - need 13 s for lens relaxation
         sem.SetSlitIn(0)
         sem.SetSpotSize(self.atlas_settings.spotSize)
         sem.SetPercentC2(self.atlas_settings.c2)
-        sem.PluginString("JEOL", "SetStdFocus")
+        sem.PluginString("JEOL", "SetStdFocus", "")
+
         self.load_lens_data(self.microscope.atlas_lens_file) ##Need to set this up
         sem.ResetDefocus()
         self.state.current_mag = 'atlas'
+        
     def set_square_mag_optics(self):
         if self.state.current_mag == 'square':
             return
-        sem.SetLowDoseMode(0)
-        sem.SetMag(self.atlas_settings.mag)
-        sem.Delay(3, 's')
+        self.logger.info(f'Switching to Square optics state')
         sem.SetLowDoseMode(1)
         sem.GoToLowDoseArea('R')
         sem.Delay(3, 's')
+        if self.state.current_mag == 'atlas': # Rado for lens relaxation
+            sem.Delay(10, 's')
         sem.GoToLowDoseArea('S')
-        sem.PluginString("JEOL", "SetHexOM", "0000") #FOR ON-free Low Mag
-        # sem.ResetDefocus()
-        sem.PluginString("JEOL", "SetStdFocus")
-        sem.Delay(3, 's')
+        sem.Delay(13, 's') # Rado for lens relaxation
+        sem.PluginString("JEOL", "SetHexOM", "0000") #FOR OM-free Low Mag
+        sem.PluginString("JEOL", "SetStdFocus", "")
+
         self.load_lens_data(self.microscope.square_lens_file)
-        super().set_square_mag_optics()
+        sem.ResetDefocus()
+        self.state.current_mag = 'square' # Rado
     
     def set_medium_mag_optics(self):
         if self.state.current_mag == 'medium_mag':
             return
+        self.logger.info(f'Switching to Medium Mag optics state')        
+        if self.state.current_mag == 'atlas' or self.state.current_mag == 'square': # Rado
+            sem.SetLowDoseMode(1)
+            sem.GoToLowDoseArea('R')
+            sem.Delay(13, 's')
+        sem.SetEucentricFocus()
+        sem.ResetDefocus()
+        sem.GoToLowDoseArea('V')
+        sem.Delay(3, 's')
+
+        self.load_lens_data(self.microscope.medium_mag_lens_file)
+        self.state.current_mag = 'medium_mag' # Rado
+
+
+    def set_high_mag_optics(self):
+        if self.state.current_mag == 'high_mag':
+            return
+        self.logger.info(f'Switching to High Mag optics state')        
+
         sem.SetLowDoseMode(1)
         sem.GoToLowDoseArea('R')
-        sem.SetEucentricFocus()
-        self.load_lens_data(self.microscope.high_mag_lens_file) #add by FM
-        super().set_medium_mag_optics()
-    def set_high_mag_optics(self):
-        super().set_high_mag_optics()
+        sem.Delay(3, 's')
+        if self.state.current_mag == 'atlas' or self.state.current_mag == 'square': # Rado
+            sem.Delay(10, 's')
+
         self.load_lens_data(self.microscope.high_mag_lens_file)
         sem.SetEucentricFocus()
         sem.ResetDefocus()
+        self.state.current_mag = 'high_mag'
+
     
     def setup_apertures(self):
         self.apertures = self._apertures_setter()
+        
     def _apertures_setter(self):
         if not self.microscope.apertureControl:
             return None
@@ -140,6 +170,7 @@ class JEOLSerialemInterface(SerialemInterface):
             return
         self.logger.info('Flashing the cold FEG.')
         sem.LongOperation('FF', str(ffDelay))
+        
     def load_grid(self, position):
         if self.microscope.loaderSize > 1:
             slot_status = sem.ReportSlotStatus(position)
@@ -166,6 +197,7 @@ class JEOLSerialemInterface(SerialemInterface):
             if  slot_status not in [0,3]:
                 raise CartridgeLoadingError('Cartridge did not load properly. Stopping')
         # sem.SetColumnOrGunValve(1)
+        
     def image_shift_by_microns(self,isX,isY,tiltAngle, afis:bool=False, goToRecord=True, delay_multiplier=1, additional_delay=0):
         isX *= -1
         super().image_shift_by_microns(isX,isY,tiltAngle, afis, goToRecord, delay_multiplier, additional_delay)
