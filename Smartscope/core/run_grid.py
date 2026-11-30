@@ -29,6 +29,7 @@ from .selection.strategies import TARGET_SELECTION_STRATEGIES
 from .navigation import get_queue, get_target_priority, load_navigation_strategy, NAVIGATION_STRATEGIES, TargetPriority
 from .stats import count_completed
 from .reregistration.reregister import reregister_if_reloaded
+from .utils.ws_channel_layer_msg import broadcast_session_status
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ def run_grid(
     protocol = get_or_set_protocol(grid)
     preprocessing = load_preprocessing_pipeline(Path('preprocessing.json'))
     preprocessing.start(grid)
-    check_stop_flag(session_id)
+    check_stop_flag(str(session.directory), session_id)
     atlas = queue_atlas(grid)
 
     # scope
@@ -103,13 +104,14 @@ def run_grid(
             grid = update(grid, loading_time=timezone.now())
         else:
             logger.info('Grid was already loaded, keeping its loading time')
-    check_stop_flag(session_id)
+    check_stop_flag(str(session.directory), session_id)
 
     reregister_if_reloaded(scope, grid, protocol, method=os.getenv('REREGISTRATION_METHOD', 'search_mag'))
 
     SELECTION_STRATEGY = TARGET_SELECTION_STRATEGIES['original']
     navigation_strategy_name = load_navigation_strategy(Path('navigation.json'))
     NAVIGATION_STRATEGY = NAVIGATION_STRATEGIES.get(navigation_strategy_name, NAVIGATION_STRATEGIES['original'])
+    broadcast_session_status(session_id, "running", 'update', timezone.now(), f'GR:S:{grid.name}')
     # run acquisition
     if atlas.status == status.QUEUED or atlas.status == status.STARTED:
         atlas = update(atlas, status=status.STARTED)
@@ -213,7 +215,7 @@ def run_grid(
     running = True
     is_done = False
     while running:
-        check_stop_flag(session_id)
+        check_stop_flag(str(session.directory), session_id)
         grid = update(grid, refresh_from_db=True, last_update=None)
         params = grid.params_id
         if params.max_exposures_for_grid > 0 and count_completed(grid) >= params.max_exposures_for_grid:
@@ -293,17 +295,17 @@ def run_grid(
             process_square_image_task.delay(square.square_id, str(square.working_dir), grid.grid_id, microscope.microscope_id)
             square = update(square, status=status.QUEUED_FOR_PROCESSING)
         elif is_done:
-            microscope_id = microscope.pk
-            tmp_file = os.path.join(settings.TEMPDIR, f'.pause_{microscope_id}')
+            tmp_file = os.path.join(str(session.directory), '.pause')
             if os.path.isfile(tmp_file) or scope.microscope.loaderSize == 1:
-                paused = os.path.join(settings.TEMPDIR, f'paused_{microscope_id}')
+                paused = os.path.join(str(session.directory), '.pause_state')
                 open(paused, 'w').close()
                 update(grid, status=GridStatus.PAUSED)
+                broadcast_session_status(session_id, 'signal_send', 'pause', timezone.now())
                 logger.info('SerialEM is paused')
                 while os.path.isfile(paused):
                     sys.stdout.flush()
                     time.sleep(3)
-                next_file = os.path.join(settings.TEMPDIR, f'next_{microscope_id}')
+                next_file = os.path.join(str(session.directory), f'.next')
                 if os.path.isfile(next_file):
                     os.remove(next_file)
                     running = False
@@ -323,8 +325,10 @@ def run_grid(
     else:
         update(grid, status=GridStatus.COMPLETED)
         logger.info('Grid finished')
-        scope.unload_grid() # Rado - for testing, do not unload the grid after finishing it
-        update(grid, unloading_time=timezone.now()) # Rado
+        scope.unload_grid()  # Rado - for testing, do not unload the grid after finishing it
+        grid_term_time = timezone.now()
+        update(grid, unloading_time=grid_term_time)
+        broadcast_session_status(session_id, "running", 'update', grid_term_time, f'GR:E:{grid.name}')
         return 'finished'
 
 # class TargetPriority(Enum):
@@ -353,22 +357,20 @@ def run_grid(
 #         order_by('square_id__completion_time', 'number').first()
 #     return square, hole#[h for h in holes if not h.bisgroup_acquired]
 
-def get_stop_file(session_id: str, default=None) -> Union[Path,None]:
-    stop_file = Path(settings.TEMPDIR, f'{session_id}.stop')
-    if stop_file.exists():
-        logger.debug(f'Stop file {stop_file} found.')
-        return stop_file
-    return default
 
-def clear_stop_file(session_id: str) -> bool:
-    stop_file = get_stop_file(session_id)
-    if stop_file is None:
+def clear_stop_file(session_path: str) -> bool:
+    stop_file = Path(session_path, '.stop')
+    if not stop_file.exists():
         return False
-    stop_file.unlink()
-    return True
+    else:
+        logger.debug(f'Stop file {stop_file} found.')
+        stop_file.unlink()
+        return True
 
-def check_stop_flag(session_id: str):
-    if clear_stop_file(session_id):
+
+def check_stop_flag(session_path: str, session_id: str):
+    if clear_stop_file(session_path):
+        broadcast_session_status(session_id, 'killed', 'update', timezone.now())
         raise KeyboardInterrupt()
 
 

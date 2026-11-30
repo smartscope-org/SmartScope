@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlencode
 from django.http import HttpResponse
 from django.conf import settings
 from django.contrib.auth.models import User, Group
@@ -12,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework import permissions
 from rest_framework.renderers import TemplateHTMLRenderer
 
+from Smartscope.server.api.permissions import HasGroupPermission
 from Smartscope.lib.image.smartscope_storage import SmartscopeStorage
 from Smartscope.server.frontend.forms import *
 from Smartscope.server.lib.worker_jobs import send_to_worker
@@ -218,6 +220,7 @@ class SidePanel(APIView):
             items.sort(key=lambda x: x.creation_time, reverse=True)
             nextsection = 'sidebarGrids'
             field = 'session_id'
+            self.jsfunction = "loadSession"
 
         if session is not None:
 
@@ -262,6 +265,27 @@ class SidePanel(APIView):
                 item.quality = ''
 
         return Response(dict(items=items, nextsection=nextsection, field=field, jsfunction=self.jsfunction))
+
+
+class SessionRun(APIView):
+    permission_classes = [permissions.IsAuthenticated, HasGroupPermission]
+    renderer_classes = [TemplateHTMLRenderer]
+    template_name = 'autoscreenViewer/session_page.html'
+
+    def get(self, request):
+        session_id = request.query_params.get('session_id')
+        try:
+            session = ScreeningSession.objects.get(pk=session_id)
+            cur_session = session.microscope_id.currentSession
+            cur_session_url = None
+            if cur_session and cur_session.pk != session.pk:            
+                cur_session_url = session_url(cur_session)
+        except ScreeningSession.DoesNotExist:
+            return Response(
+                {"not_found": True, "message": "Sesion not found."},
+                template_name='session_not_found.html',
+            )
+        return Response({'session': session, 'cur_session_url': cur_session_url, 'useMicroscope': settings.USE_MICROSCOPE})
 
 
 class ReportPanel(APIView):
@@ -340,3 +364,8 @@ class ProtocolView(APIView):
         logger.debug('Reloading plugins')
         reload_protocols()
         return self.get(request, 'Protocols reloaded')
+
+
+def session_url(session):
+    params = {'tab': 'session', 'session_id': session.session_id, 'group': session.group.id}
+    return f"{reverse('browser')}?{urlencode(params)}"

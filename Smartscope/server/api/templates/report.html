@@ -1,46 +1,6 @@
 {% load rest_framework %}
 {% load static %}
 <div id='report' class="container-fluid m-0 p-0">
-    <div class="d-flex flex-row align-items-center justify-content-end gap-3 px-0" style="height: 35px; background-color: rgb(33 37 41)">
-        <button id="toggleHeaderFooterBtn" class="btn btn-sm btn-link text-light p-0 px-1" type="button"
-            data-bs-toggle="collapse" data-bs-target=".gridHeaderFooterCollapse"
-            aria-expanded="true" aria-controls="gridCardHeader gridCardFooter"
-            data-bs-toggle-tooltip="tooltip" data-bs-placement="top" title="Collapse header/footer">
-            <i class="bi bi-arrow-bar-down" id="toggleHeaderFooterIcon"></i>
-        </button>
-
-        {% if grid.collection_mode == "screening" %}
-        <span class="badge rounded-3 category-screening px-4 py-1"
-            data-bs-toggle="tooltip" data-bs-placement="top" title="Session Type">
-            SCREENING
-        </span>
-        {% else %}
-        <span class="badge rounded-3 category-collection px-4 py-1" 
-            data-bs-toggle="tooltip" data-bs-placement="top" title="Session Type">
-            DATA COLLECTION
-        </span>
-        {% endif %}
-        <span class="badge border border-secondary rounded-3 text-dark p-2 py-1" style="background-color: #ced4da;"
-            data-bs-toggle="tooltip"
-            data-bs-placement="top"
-            title="Microscope">
-            <span id="microscope">{{grid.session_id.microscope_id}}</span>
-        </span>
-        <span class="badge border border-secondary rounded-3 text-dark p-2 py-1" style="background-color: #ced4da;"
-            data-bs-toggle="tooltip"
-            data-bs-placement="top"
-            title="Detector">
-            <span id="detector">{{grid.session_id.detector_id}}</span>
-        </span>
-        <!-- </div> -->
-        {% if useMicroscope %}
-        <div class="col-2 d-flex align-items-center text-light p-2 py-1">
-            <a id='runAutoscreen' class="btn btn-primary btn-sm w-100"  style="line-height: 1; padding: 4px 10px;"
-            href="{% url 'run_autoscreen' %}{{grid.session_id.session_id}}"
-                target="_blank">View Session Controls</a>
-        </div>
-        {% endif %}
-    </div>
     <div id="scopeLivePanel" class="d-none">
         <div class="scope-live-header">
             <span><i class="bi bi-camera-video"></i> SerialEM live view</span>
@@ -49,7 +9,7 @@
         <div id="scopeLiveBody"></div>
     </div>
     <div class="card full-page-card d-flex p-0 m-0">
-        <div id="gridCardHeader" class="card-header p-0 collapse show gridHeaderFooterCollapse">
+        <div id="gridCardHeader" class="card-header p-0">
             <div class="row gx-3 m-0">
                 <div class="col-6 d-flex align-items-center gap-3 p-2 pb-1">
                     <h2 class="col-auto title m-0 p-0">
@@ -65,7 +25,6 @@
                             <span id="gridStatus">loading...</span>
                         </span>
                     </div>
-                    <!-- <div class="d-flex gap-2"  style="font-size: 0.9rem;"> -->
                     <div class="badge-pill pill-secondary" 
                         data-bs-toggle="tooltip" data-bs-placement="bottom" title="Last update">
                         <div class="circle-icon">
@@ -75,14 +34,7 @@
                             <span id="gridLastUpdate">loading...</span>
                         </span>
                     </div>
-                    <!-- <span class="px-2 border-end border-secondary">Last update: 
-                        <span id="gridLastUpdate" class="badge rounded-3 bg-dark text-dark border border-dark" style="font-size: 0.75rem;">loading...</span>
-                    </span> -->
-                    <!-- <span class="px-2">Status: 
-                        <span id="gridStatus" class="badge rounded-3 bg-secondary" style="font-size: 0.75rem;">loading...</span>
-                    </span> -->
                 </div>
-                <!-- <div class="d-flex align-items-stretch justify-content-between mx-0 px-0 mt-1"> -->
                 <div class="col-4 d-flex px-3 pt-2 pb-1">
                     <form id='editNotesForm' action='#' class="flex-fill">
                         <textarea class="form-control bg-white text-muted fw-light"
@@ -212,7 +164,7 @@
                 </div>
             </div>
         </div>
-        <div id="gridCardFooter" class="card-footer bg-light py-1 px-1 pe-5 align-items-center w-100 h-80 collapse show gridHeaderFooterCollapse">
+        <div id="gridCardFooter" class="card-footer d-flex bg-light py-1 px-1 pe-5 align-items-center w-100 h-80">
             <div class='d-flex align-items-center gap-1'>
                 <button id='gridParamBtn' class="btn btn-sm btn-ghost" type="button"
                     hx-get="{% url 'collectionParams' grid_id=grid.grid_id %}" 
@@ -245,7 +197,7 @@
                 </button>
                 {% if tagsFeatureFlag %}
                 <button id='gridTagsBtn' class="btn btn-sm btn-ghost" type="button"
-                    hx-get="{% url 'tagsManager' grid_id=grid.grid_id %}" hx-target="#main" hx-swap="beforeend">
+                    hx-get="{% url 'tagsManager' grid_id=grid.grid_id %}" hx-target="closest .report-pane" hx-swap="beforeend">
                     Tags
                 </button>
                 {% endif %}
@@ -313,30 +265,25 @@
 
 
 <style>
-    #toggleHeaderFooterBtn[aria-expanded="true"] #toggleHeaderFooterIcon {
-        transform: rotate(180deg);
+    .top-panel-body .card-body {
+        flex: 1 1 auto;
+        min-height: 0;
     }
-    #toggleHeaderFooterBtn {
-        text-decoration: none;
-        background-color: rgba(255, 255, 255, 0.1);
-        transition: background-color 0.15s ease-in-out;
+    .top-panel-body .tab-content {
+        position: relative;
+        height: 100%;
     }
-    #toggleHeaderFooterBtn:hover,
-    #toggleHeaderFooterBtn:focus {
-        background-color: rgba(255, 255, 255, 0.25);
-        color: #fff;
+    .top-panel-body .tab-pane {
+        position: absolute;
+        inset: 0;                         /* pane = exactly the size of the tab area */
     }
-    #toggleHeaderFooterIcon {
-        transition: transform 0.15s ease-in-out;
-        display: inline-block;
+    .top-panel-body .log-viewer {
+        height: 100%;
+        overflow-y: scroll;               /* always show the scrollbar (use auto to show only when needed) */
+        scrollbar-width: thin;
+        scrollbar-color: #6c757d #212529; /* thumb, track */
     }
-    #gridCardFooter.collapse:not(.show) {
-        display: none !important;
-    }
-    #gridCardFooter.show {
-        display: flex !important;
-        align-items: center;
-    }
+    
     #scopeLiveToggle.active, #scopeLiveToggle.active i {
         color: var(--bs-primary) !important;
     }
@@ -394,6 +341,9 @@
 
 {% block script %}
 <script>
+    $(document).ready(function(){
+        $('body [data-bs-toggle="popover"]').popover();  
+    });
     var reportscript = "{% static 'reports.js' %}";
     var websocketscript = "{% static 'websocket.js' %}";
 </script>
