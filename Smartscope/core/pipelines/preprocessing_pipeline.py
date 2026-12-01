@@ -26,11 +26,11 @@ class PreprocessingPipeline(ABC):
         self.directory = grid.directory
 
     @classmethod
-    def form(cls, initial:Union[Mapping,None]=None, data:Union[Mapping,None]=None):
+    def form(cls, initial:Union[Mapping,None]=None, data:Union[Mapping,None]=None, prefix:Union[str,None]=None):
         if initial:
-            return cls.pipeline_form(initial=initial)
+            return cls.pipeline_form(initial=initial, prefix=prefix)
         else:
-            return cls.pipeline_form(data=data)
+            return cls.pipeline_form(data=data, prefix=prefix)
     
     @classmethod
     def pipeline_data(cls,data:Dict):

@@ -1,9 +1,9 @@
 <div class="col justify-content-center">
-    <form   method="get"
-            hx-get="{% url 'getNavigationStrategy' %}"
+    <div    hx-get="{% url 'getNavigationStrategy' %}"
             hx-target="#navigationStrategyForm"
             hx-indicator="#spinner"
             hx-trigger="change"
+            hx-include="[name='strategy']"
             hx-vals='{"grid_id": "{{ grid.grid_id }}"}'>
         {% if grid %}
         {% include "forms/formFieldsBase.html" with form=form row=false col_width=8 input_ratio=40 %}
@@ -13,12 +13,14 @@
         <div id="spinner" class="my-indicator spinner-border text-primary" role="status">
             <span class="sr-only"></span>
         </div>
-    </form>
+    </div>
 </div>
 
 <div id="navigationStrategyForm">
     {% if grid %}
     {% include "./navigation_strategy_form.html" with description=description strategy=strategy grid_id=grid.grid_id success=success %}
+    {% elif strategy %}
+    {% include "./navigation_strategy_form.html" with description=description strategy=strategy %}
     {% endif %}
 </div>
 

@@ -6,13 +6,13 @@
         <button class="btn btn-sm btn-outline-danger" style="background-color: #f5c0bd" 
         hx-get="{% url 'stopPreprocessingPipeline' grid_id=grid_id %}" 
         hx-indicator="#spinnerStopProcess" 
-        hx-target="#modalShellBody" 
+        hx-target="#modalShell" 
         hx-swap="innerHTML">Stop</button>
     {% else %}
         <button class="btn btn-sm btn-outline-primary" style="background-color: #dfeefc" 
         hx-get="{% url 'startPreprocessingPipeline' grid_id=grid_id %}" 
         hx-indicator="#spinnerProcess" 
-        hx-target="#modalShellBody" 
+        hx-target="#modalShell" 
         hx-swap="innerHTML">Start</button>
     {% endif %}
     <div id="spinnerProcess" class="my-indicator spinner-border text-primary" role="status">

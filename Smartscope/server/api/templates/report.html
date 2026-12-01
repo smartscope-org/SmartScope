@@ -182,9 +182,8 @@
                 </button>
                 <button id='gridNavigationBtn' class="btn btn-sm btn-ghost" type="button"
                     hx-get="{% url 'navigationStrategy' %}{{grid.grid_id}}"
-                    hx-target="#modalShellBody" hx-swap="innerHTML"
-                    data-bs-toggle="modal" data-bs-placement="top"
-                    data-bs-target="#modalShell" data-modal-title="Navigation Strategy"
+                    hx-target="#modalShell" hx-swap="innerHTML"
+                    data-bs-toggle="modal" data-bs-target="#modalShell"
                     title="View/Edit navigation strategy">
                     <i class="bi bi-pencil text-secondary"></i><span id="gridNavigationLabel">{{ navigation_strategy|default:"Navigation" }}</span>
                 </button>
