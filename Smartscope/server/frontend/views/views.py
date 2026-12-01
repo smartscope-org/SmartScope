@@ -35,7 +35,6 @@ from Smartscope.core.protocols import load_protocol, set_protocol
 from Smartscope.core.preprocessing_pipelines import PREPROCESSING_PIPELINE_FACTORY, load_preprocessing_pipeline
 from Smartscope.core.pipelines import PreprocessingPipelineCmd
 from Smartscope.core.navigation import NAVIGATION_STRATEGIES, load_navigation_strategy
-from Smartscope.lib.Datatypes.models import generate_unique_id
 from Smartscope.server.service.collection_params import update_collection_params, update_grid
 from Smartscope.core.settings.worker import COLLECTION_PARAMETERS, DEFAULT_PREPROCESSING_PIPELINE, NEXTPYP_PREPROCESSING_PIPELINE
 from Smartscope.lib.Datatypes.base_collection_params import Property
@@ -48,6 +47,9 @@ from Smartscope.core.utils.ws_channel_layer_msg import broadcast_session_status
 
 
 logger =logging.getLogger(__name__)
+
+# Field prefix for the preprocessing pipeline subform embedded in the run setup form.
+PREPROCESS_PREFIX = 'preprocess'
 
 def signup(request):
     if request.method == 'POST':
@@ -108,7 +110,8 @@ class AutoScreenSetup(LoginRequiredMixin, TemplateView):
 
         grids.append(form)
 
-        context = dict(form_general=form_general, form_params=form_params,form_preprocess=form_preprocess, form_navigation=form_navigation, grids=grids)
+        context = dict(form_general=form_general, form_params=form_params,form_preprocess=form_preprocess, form_navigation=form_navigation, grids=grids,
+                       preprocess_extra=kwargs.get('preprocess_extra'), navigation_extra=kwargs.get('navigation_extra'))
         sessions = ScreeningSession.objects.all().order_by('-date')[:10]
         context['sessions'] = sessions
         return context
@@ -119,9 +122,11 @@ class AutoScreenSetup(LoginRequiredMixin, TemplateView):
         form_params = GridCollectionParamsForm(request.POST)
         form_preprocess = PreprocessingPipelineIDForm(request.POST)
         form_navigation = NavigationStrategyIDForm(request.POST)
+        preprocess_extra, pipeline_json, preprocess_ok = self._get_preprocessing(request, form_preprocess)
+        navigation_extra, navigation_json, navigation_ok = self._get_navigation(request, form_navigation)
         if not is_viewer_only:
             num_grids = set([k.split('-')[0] for k in request.POST.keys() if k.split('-')[0].isnumeric()])
-            if form_general.is_valid() and form_params.is_valid() and form_preprocess.is_valid() and form_navigation.is_valid():
+            if form_general.is_valid() and form_params.is_valid() and preprocess_ok and navigation_ok:
                 mode = form_general.cleaned_data.pop('mode','screening')
                 preset = form_general.cleaned_data.pop('preset', '')
                 session, created = ScreeningSession.objects.get_or_create(
@@ -134,8 +139,6 @@ class AutoScreenSetup(LoginRequiredMixin, TemplateView):
 
                 # multishot = form_params.cleaned_data.pop('multishot_per_hole')
                 multishot_per_hole_id = form_params.cleaned_data.pop('multishot_per_hole_id')
-                preprocessing_pipeline_id = form_preprocess.cleaned_data.pop('preprocessing_pipeline_id',False)
-                navigation_strategy_id = form_navigation.cleaned_data.pop('navigation_strategy_id',False)
                 params, created = GridCollectionParams.objects.get_or_create(**form_params.cleaned_data)
                 if created:
                     logger.debug(f'{params} newly created')
@@ -157,16 +160,52 @@ class AutoScreenSetup(LoginRequiredMixin, TemplateView):
                             get_or_set_protocol(grid,protocol)
                             if params.multishot_per_hole:
                                 save_json_from_cache(multishot_per_hole_id, grid.directory,'multishot')
-                            if preprocessing_pipeline_id != '':
-                                save_json_from_cache(preprocessing_pipeline_id, grid.directory,'preprocessing')
-                            if navigation_strategy_id != '':
-                                save_json_from_cache(navigation_strategy_id, grid.directory,'navigation')
+                            if pipeline_json is not None:
+                                Path(grid.directory, 'preprocessing.json').write_text(pipeline_json)
+                            if navigation_json is not None:
+                                Path(grid.directory, 'navigation.json').write_text(navigation_json)
 
                 sess_params = urlencode({'group': session.group.id, 'tab': 'session', 'session_id': session.session_id})
                 return redirect(f"{reverse('browser')}?{sess_params}")
 
-        context = self.get_context_data(form_general=form_general, form_params=form_params, form_preprocess=form_preprocess)
+        context = self.get_context_data(form_general=form_general, form_params=form_params, form_preprocess=form_preprocess,
+                                        form_navigation=form_navigation, preprocess_extra=preprocess_extra, navigation_extra=navigation_extra)
         return render(request, self.template_name, context)
+
+    @staticmethod
+    def _get_preprocessing(request, form_preprocess):
+        """Validate the inline preprocessing subform.
+
+        Returns (extra_context, pipeline_json, is_valid). extra_context re-renders the open
+        subform with the user's values/errors; pipeline_json is None when the default applies.
+        """
+        if not form_preprocess.is_valid() or not form_preprocess.cleaned_data.get('preprocessing_pipeline'):
+            return None, None, form_preprocess.is_valid()
+        pipeline = request.POST.get('pipeline', '')
+        extra = dict(template='smartscopeSetup/preprocessing/preprocessing_pipeline.html',
+                     form=SelectPeprocessingPipilelineForm(data={'pipeline': pipeline}))
+        if pipeline not in PREPROCESSING_PIPELINE_FACTORY:
+            return extra, None, False
+        pipeline_obj = PREPROCESSING_PIPELINE_FACTORY[pipeline]
+        pipeline_form = pipeline_obj.form(data=request.POST, prefix=PREPROCESS_PREFIX)
+        extra.update(pipeline=pipeline, pipeline_form=pipeline_form, description=pipeline_obj.description)
+        if not pipeline_form.is_valid():
+            return extra, None, False
+        pipeline_data = pipeline_obj.pipeline_data(pipeline_form.cleaned_data)
+        return extra, pipeline_data.json(exclude={'cache_id'}), True
+
+    @staticmethod
+    def _get_navigation(request, form_navigation):
+        """Validate the inline navigation strategy selector. Same return shape as _get_preprocessing."""
+        if not form_navigation.is_valid() or not form_navigation.cleaned_data.get('navigation_strategy'):
+            return None, None, form_navigation.is_valid()
+        strategy = request.POST.get('strategy', '')
+        extra = dict(template='smartscopeSetup/navigation/navigation_strategy.html',
+                     form=SelectNavigationStrategyForm(data={'strategy': strategy}))
+        if strategy not in NAVIGATION_STRATEGIES:
+            return extra, None, False
+        extra.update(strategy=strategy, description=getattr(NAVIGATION_STRATEGIES[strategy], 'description', ''))
+        return extra, json.dumps({'strategy': strategy}), True
 
 
 class AutoScreenRun(LoginRequiredMixin, TemplateView):
@@ -562,8 +601,9 @@ class PreprocessingPipeline(TemplateView):
             logger.debug(pipeline)
             context['pipeline'] = pipeline
             context['description'] = pipeline_obj.description
-            context['form'] = pipeline_obj.form(initial=initial)
             context['grid_id'] = request.GET.get('grid_id', None)
+            prefix = None if context['grid_id'] else PREPROCESS_PREFIX
+            context['form'] = pipeline_obj.form(initial=initial, prefix=prefix)
             return TemplateResponse(request=request,template="smartscopeSetup/preprocessing/preprocessing_pipeline_form.html",context=context)
         except Exception as err:
             logger.exception(err)
@@ -580,17 +620,9 @@ class PreprocessingPipeline(TemplateView):
                 # full_data = initial | form.cleaned_data
                 # logger.info(f"new input data {full_data}")
                 pipeline_data = pipeline_obj.pipeline_data(form.cleaned_data)
-                if grid_id is None or not grid_id:
-                    cache.set(pipeline_data.cache_id,pipeline_data.json(exclude={'cache_id'}),timeout=30*60)
-                    logger.debug(pipeline_data)
-                    return TemplateResponse(request=request,
-                                            template='forms/expand_form.html',
-                                            context=dict(form=PreprocessingPipelineIDForm(data=dict(preprocessing_pipeline=True, preprocessing_pipeline_id=pipeline_data.cache_id)), 
-                                                        row=True, 
-                                                        id='formPreprocess',
-                                                        trigger='preprocessing_pipeline',
-                                                        url=reverse('preprocessingPipeline')
-                                                        ))
+                if not grid_id:
+                    # Run setup submits the pipeline inline with the main form (RunSetup.post).
+                    return HttpResponse(status=400)
                 context = self.get_grid_context_data(grid_id)
                 pipeline_data.process_pid = context['pipeline_data'].process_pid
                 Path(context['grid'].directory,'preprocessing.json').write_text(pipeline_data.json(exclude={'cache_id'}))
@@ -628,6 +660,7 @@ class PreprocessingPipeline(TemplateView):
 
 class NavigationStrategyView(TemplateView):
     template_name = "smartscopeSetup/navigation/navigation_strategy.html"
+    template_name_modal = "smartscopeSetup/navigation/navigation_strategy_modal.html"
 
     def get(self,request, *args, **kwargs):
         context = self.get_context_data(**kwargs)
@@ -647,12 +680,13 @@ class NavigationStrategyView(TemplateView):
         context['form'] = SelectNavigationStrategyForm(data={'strategy':strategy_name})
         context['strategy'] = strategy_name
         context['description'] = getattr(strategy, 'description', '')
+        context['modal_title'] = "Navigation Strategy"
         return context
 
     def get_grid_strategy(self, request, grid_id, success=False, **kwargs):
         context = self.get_grid_context_data(grid_id)
         context["success"] = success
-        return render(request,self.template_name, context)
+        return render(request,self.template_name_modal, context)
 
     def get_strategy(self, request, *args, **kwargs,):
         try:
@@ -671,17 +705,9 @@ class NavigationStrategyView(TemplateView):
             if strategy not in NAVIGATION_STRATEGIES:
                 raise ValueError(f'Unknown navigation strategy {strategy}')
             data = json.dumps({'strategy': strategy})
-            if grid_id is None or not grid_id:
-                cache_id = generate_unique_id()
-                cache.set(cache_id,data,timeout=30*60)
-                return TemplateResponse(request=request,
-                                        template='forms/expand_form.html',
-                                        context=dict(form=NavigationStrategyIDForm(data=dict(navigation_strategy=True, navigation_strategy_id=cache_id)),
-                                                    row=True,
-                                                    id='formNavigation',
-                                                    trigger='navigation_strategy',
-                                                    url=reverse('navigationStrategy')
-                                                    ))
+            if not grid_id:
+                # Run setup submits the strategy inline with the main form (RunSetup.post).
+                return HttpResponse(status=400)
             grid = AutoloaderGrid.objects.get(pk=grid_id)
             Path(grid.directory,'navigation.json').write_text(data)
             logger.info('Updated navigation strategy for existing grid')

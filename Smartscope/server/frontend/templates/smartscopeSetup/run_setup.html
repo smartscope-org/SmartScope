@@ -76,7 +76,7 @@
                         <div id="collapsePreprocess" class="accordion-collapse collapse show" aria-labelledby="headingPreprocess">
                             <div class="accordion-body">
                                 {% url 'preprocessingPipeline' as pipeline_url %}
-                                {% include "forms/expand_form.html" with form=form_preprocess row=True id='formPreprocess' trigger='preprocessing_pipeline' url=pipeline_url %}
+                                {% include "forms/expand_form.html" with form=form_preprocess row=True id='formPreprocess' trigger='preprocessing_pipeline' url=pipeline_url extra=preprocess_extra %}
                             </div>
                         </div>
                     </div>
@@ -175,7 +175,7 @@
                         <div id="collapseNavigation" class="accordion-collapse collapse show" aria-labelledby="headingNavigation">
                             <div class="accordion-body">
                                 {% url 'navigationStrategy' as navigation_url %}
-                                {% include "forms/expand_form.html" with form=form_navigation row=True id='formNavigation' trigger='navigation_strategy' url=navigation_url %}
+                                {% include "forms/expand_form.html" with form=form_navigation row=True id='formNavigation' trigger='navigation_strategy' url=navigation_url extra=navigation_extra %}
                             </div>
                         </div>
                     </div>

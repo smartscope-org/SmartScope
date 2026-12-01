@@ -17,9 +17,9 @@
  
             {{field}}
         </div>
-        {% for error in field.errors %}
-        <div class="text-danger small">{{ error }}</div>
-        {% endfor %}
+        {% if field.errors %}
+        <div class="invalid-feedback d-block">{{ field.errors|join:" " }}</div>
+        {% endif %}
     </div>
     {% else %}
     {{ field }}

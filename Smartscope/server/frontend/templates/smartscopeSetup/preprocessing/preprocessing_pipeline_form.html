@@ -9,8 +9,8 @@
         </div>
     </div>
     {% endif %}
-    <form  method="post">
-        {% csrf_token %}
+    {% if grid_id %}<form  method="post">
+        {% csrf_token %}{% endif %}
         {% if grid_id and pipeline != 'smartscopePipeline' %}
         {% include "forms/formFieldsBase.html" with id='customePipeline' form=form row=false col_width=8 input_ratio=40 %}
         {% elif grid_id %}
@@ -20,18 +20,14 @@
         {% else %}
         {% include "forms/formFieldsBase.html" with form=form row=false %}
         {% endif %}
+        {% if grid_id %}
         <div class="d-flex flex-row align-content-center">
             <div class="d-flex align-items-center gap-2 mt-2">
                 <button type="submit" class="btn btn-sm btn-outline-primary" style="background-color: #dfeefc"
                     hx-post="{% url 'setPreprocessingPipeline' pipeline=pipeline grid_id=grid_id %}" 
-                    hx-indicator="#spinner" 
-                    {% if not grid_id %}
-                    hx-target="#formPreprocess"
-                    hx-swap="outerHTML"
-                    {% else %}
+                    hx-indicator="#spinner"
                     hx-target="#modalShell"
                     hx-swap="innerHTML"
-                    {% endif %}
                     >
                     Save
                 </button>
@@ -49,6 +45,7 @@
             </div>
         </div>
     </form>
+    {% endif %}
 </div>
 
 <script>

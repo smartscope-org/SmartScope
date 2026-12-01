@@ -43,6 +43,8 @@ class NavigationStrategy(ABC):
 
 @dataclass
 class OriginalNavigationStrategy(NavigationStrategy):
+    verbose_name = 'Original'
+    description = 'Visit the eligible square targets in their number order and then the holes from the oldest square first.'
 
     def get_hole_queue(self):
         return self.grid.holemodel_set.filter(selected=True, square_id__status=status.COMPLETED).\
@@ -208,13 +210,6 @@ def get_queue(grid, target_priority: TargetPriority, navigation_strategy=None, a
 
     logger.info(f'Queued => {target_priority}: {queue[0]}')
     return queue, target_priority
-
-NAVIGATION_STRATEGIES = {
-    'original': OriginalNavigationStrategy,
-    'greedy': GreedyNavigationStrategy,
-    'random': RandomNavigationStrategy,
-    'probe_greedy': ProbeGreedyNavigationStrategy,
-}
 
 def load_navigation_strategy(file: Path) -> str:
     """Read the navigation strategy name saved for a grid. Defaults to 'original' if missing/unreadable."""
@@ -408,5 +403,9 @@ class SelectorSorterNavigationStrategy(NavigationStrategy):
         return sorted(candidate_list, key=lambda h: 0 if is_good[h.hole_id] else 1)
 
 
-# NAVIGATION_STRATEGIES['nextpyp'] = NextPYPNavigationStrategy
-# NAVIGATION_STRATEGIES['selector_sorter'] = SelectorSorterNavigationStrategy
+NAVIGATION_STRATEGIES = {
+    'original': OriginalNavigationStrategy,
+    'greedy': GreedyNavigationStrategy,
+    'random': RandomNavigationStrategy,
+    'probe_greedy': ProbeGreedyNavigationStrategy,
+}

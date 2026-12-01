@@ -269,13 +269,10 @@ class GridCollectionParamsForm(forms.ModelForm):
 
 class PreprocessingPipelineIDForm(forms.Form):
     preprocessing_pipeline = forms.BooleanField(label='Set up preprocessing pipeline ', required=False, help_text='Check it up to set up Preprocess pipeline')
-    preprocessing_pipeline_id = forms.CharField(label='Preprocessing pipeline ID', required=False, 
-                                                help_text='Applied automatically after setting up Preprocess pipeline settings')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['preprocessing_pipeline'].widget = MyCheckBox()
-        self.fields['preprocessing_pipeline_id'].widget.attrs['class'] = 'form-control'
 
 
 class AssingBisGroupsForm(forms.Form):
@@ -340,10 +337,7 @@ class SelectNavigationStrategyForm(forms.Form):
 
 class NavigationStrategyIDForm(forms.Form):
     navigation_strategy = forms.BooleanField(label='Set up navigation strategy ', required=False, help_text='Check it to choose a custom navigation strategy (defaults to Original when unchecked)')
-    navigation_strategy_id = forms.CharField(label='Navigation strategy ID', required=False,
-                                            help_text='Applied automatically after choosing a navigation strategy')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['navigation_strategy'].widget = MyCheckBox()
-        self.fields['navigation_strategy_id'].widget.attrs['class'] = 'form-control'
