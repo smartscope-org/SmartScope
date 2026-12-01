@@ -78,6 +78,9 @@
   margin-bottom: 0.2rem;
 }
 
+.sidebar-section:has(.dropdown-menu.show) { overflow: visible; }
+#sideNav .dropdown-menu.show { z-index: 1060; }
+
 .mapCard {
   height: 100%;
   /* max-height: 90vh; */
@@ -151,11 +154,15 @@
 
 body{
   max-width:100%;
-  font-family: sans-serif;
+  font-family: system-ui, sans-serif;
   height: 100vh;
   overflow-y: hidden;
 }
 
+.mainContent {
+  max-height: 100vh;
+  overflow-y: auto; /* fallback, the block class handles per-page */
+}
 
 #loadingMessagesContainer {
   position: fixed;
@@ -177,8 +184,8 @@ body{
 .custom-scroll {
   flex: none;
   min-height: 0;
-  max-height: 150px;
-  /* max-height: 25vh; */
+  max-height: calc((100vh - 230px) / 3);
+  /* max-height: 50vh; */
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: #eee transparent;
@@ -188,3 +195,137 @@ body{
 .custom-scroll::-webkit-scrollbar-track { background: transparent; border-radius: 4px; }
 .custom-scroll::-webkit-scrollbar-thumb { background: #eee; border-radius: 4px; }
 .custom-scroll::-webkit-scrollbar-thumb:hover { background: var(--bs-secondary); }
+
+#sideNav .dropdown-menu a.dropdown-item {
+    color: rgba(255, 255, 255, 0.85) !important;
+    cursor: pointer !important;
+    pointer-events: auto !important;
+    text-decoration: none;
+}
+
+#sideNav .dropdown-menu a.dropdown-item:hover {
+    color: white !important;
+    background-color: rgba(255, 255, 255, 0.15) !important;
+}
+
+#addGridDiv .card {
+    min-height: 271px; /* adjust to match your grid cards */
+}
+
+.badge {
+  --bs-border-width: 0.5px;
+}
+
+.badge[class*="bg-"] {
+  --bs-bg-opacity: 0.2 !important;
+}
+
+.form-label-span {
+    white-space: normal;
+    word-break: break-word;
+    flex-shrink: 0;
+    text-align: left;
+}
+
+.accordion-body {
+    padding: 0.8rem 0.6rem;
+}
+
+.accordion-button {
+    padding: 0.4rem 0.95rem;
+    font-size: 1.0rem;
+}
+
+.accordion-button,
+.accordion-button:not(.collapsed) {
+    color: #374c86;  /* or any color you want */
+}
+
+.report-notification-text {
+    text-transform: uppercase;
+    font-weight: 150;
+    font-size: 0.85rem;
+    letter-spacing: 0.02em;
+    line-height: 24px;
+    margin: 0;
+    padding: 0;
+}
+
+.report-notification-text-leading {
+    font-weight: 150;
+}
+
+.report-notification-text-bold {
+    font-weight: 500;
+}
+
+.report-notification-status {
+    color: #4dabf7; /* blue */
+}
+
+.report-notification-pause {
+    color: #ffd43b; /* yellow */
+}
+
+#reportNotifications {
+    border-color: #adb5bd; /* default/neutral, shown when empty */
+}
+
+#reportNotifications.report-notification-status {
+    border-color: #4dabf7; /* blue, matches text */
+}
+
+#reportNotifications.report-notification-pause {
+    border-color: #ffd43b; /* yellow, matches text */
+}
+
+@keyframes report-notification-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+.report-notification-pulse {
+    animation: report-notification-pulse 1s ease-in-out 5;
+    /* 1s per pulse cycle, repeated 5 times = 5 seconds total, then stops automatically */
+}
+
+.btn-link.text-secondary {
+        text-decoration: none;
+        background-color: rgba(0, 0, 0, 0.04);
+        padding: 0.2rem 0.45rem;
+        transition: background-color 0.15s ease-in-out;
+    }
+.btn-link.text-secondary:hover,
+.btn-link.text-secondary:focus {
+    background-color: rgba(0, 0, 0, 0.15);
+    color: #212529;
+}
+
+#clearAlerts {
+    padding: .1rem .4rem;
+    font-size: .9rem;
+    line-height: 1.4;
+    background: transparent;
+    border-color: transparent;
+    color: #6c757d;
+    opacity: .25;
+    transition: opacity .2s, background-color .2s;
+}
+#loadingMessagesContainer:hover #clearAlerts,
+#clearAlerts:focus-visible {
+    opacity: 1;
+    background: #f8f9fa;
+    border-color: #dee2e6;
+}
+
+/* hide it completely when there are no alerts */
+#loadingMessagesContainer:has(#loadingMessages:empty) #clearAlerts {
+    display: none;
+}
+#loadingMessagesContainer {
+    pointer-events: none;            /* the wrapper itself no longer blocks clicks */
+}
+#loadingMessagesContainer .alert,
+#loadingMessagesContainer #clearAlerts {
+    pointer-events: auto;            /* alerts and the clear button stay clickable */
+}

@@ -24,6 +24,15 @@ class FakeScopeInterface(MicroscopeInterface):
         self.logger.info(f'Setting atlas optics from the {state_name} imaging state')
         self.logger.info('Done setting atlas optics')
 
+    def set_square_mag_optics(self):
+        self.logger.info('Setting square mag optics')
+
+    def set_medium_mag_optics(self):
+        self.logger.info('Setting medium mag optics')
+
+    def set_high_mag_optics(self):
+        self.logger.info('Setting high mag optics')
+
     def reset_stage(self):
         pass
 
@@ -31,6 +40,9 @@ class FakeScopeInterface(MicroscopeInterface):
         pass
 
     def eucentricity_by_focus(self):
+        pass
+    
+    def delay(self, delay:int=1, units:str='s'):
         pass
 
     def call(self, script):
@@ -64,7 +76,7 @@ class FakeScopeInterface(MicroscopeInterface):
     def eucentricity(self):
         pass
 
-    def eucentric_height_after_distance(self, tilt_to:int=10, increments:int=-5, max_movement:int=200, distance_threshold:int=400):
+    def eucentric_height_after_distance(self, distance_threshold:int=400, method:str='eucentricHeight'):
         pass
     
     def autofocus_by_z(self):
@@ -78,6 +90,10 @@ class FakeScopeInterface(MicroscopeInterface):
 
     def realign_to_square(self):
         return super().realign_to_square()
+
+    def find_square_center_microns(self):
+        # No real stage: the square is always where we left it, so re-registration sees zero shift.
+        return 0.0, 0.0
 
     def atlas(self, size, file=''):
         self.logger.info('Running atlas.')
@@ -184,6 +200,18 @@ class FakeScopeInterface(MicroscopeInterface):
         )
         return frames.split('\\')[-1]
 
+    def setup_apertures(self):
+        pass
+    
+    def set_apertures_for_square_mag(self):
+        pass
+    
+    def set_apertures_for_medium_mag(self):
+        pass
+    
+    def set_apertures_for_high_mag(self, condenser_aperture_size:int, objective_aperture_size:int):
+        pass
+
     def connect(self):
         self.logger.info('Connecting to fake scope.')
 
@@ -214,16 +242,13 @@ class FakeScopeInterface(MicroscopeInterface):
     def insert_aperture(self, aperture:int, aperture_size:int, wait:int=10):
         pass
 
-    def set_apertures_for_highmag(self, highmag_aperture_size:int, objective_aperture_size:int):
+    def set_apertures_for_high_mag(self, condenser_aperture_size:int, objective_aperture_size:int):
         pass
 
     def set_apertures_for_lowmag(self):
         pass
 
     def set_focus_for_bis_tilt(self,isY,tiltAngle):
-        pass
-
-    def eucentric_height_after_distance(self, tilt_to:int=10, increments:int=-5, max_movement:int=200, distance_threshold:int=400):
         pass
 
     def save_AFIS_image_shift(self, afis:bool=False):

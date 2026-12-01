@@ -1,14 +1,18 @@
 import logging
 import os
 import json
+from datetime import datetime
 from django.db import transaction
 from django.core.cache import cache
+from django.conf import settings
 
 #These imports expose functions from other files to the smartscope.py script. Not ideal but that's how the CLI works for now.
 from Smartscope.core.test_commands import *
 from Smartscope.core.utils.training_data import add_to_training_set
 from Smartscope.core.export_optics import export_optics
-from .autoscreen import autoscreen
+from Smartscope.utils.system_monitor import disk_space
+from Smartscope.core.utils.file_manipulations import read_file_line
+from .autoscreen import autoscreen, run_protocol_command
 
 import numpy as np
 
@@ -118,16 +122,74 @@ def add_single_targets(id_, *args):
     cache.delete(cache_key)
 
 
-def check_pause(microscope_id: str, session_id: str):
-    pause = os.path.isfile(os.path.join(os.getenv('TEMPDIR'), f'.pause_{microscope_id}'))
-    paused = os.path.isfile(os.path.join(os.getenv('TEMPDIR'), f'paused_{microscope_id}'))
-    is_stop_file = os.path.isfile(os.path.join(os.getenv('TEMPDIR'), f'{session_id}.stop'))
+def check_pause(session_path: str):
+    pause = os.path.isfile(os.path.join(session_path, '.pause'))
+    paused = os.path.isfile(os.path.join(session_path, '.pause_state'))
+    # is_stop_file = os.path.isfile(os.path.join(session_path, f'.stop'))
+    pause_state = dict(pause=pause, paused=paused)
 
-    return dict(pause=pause, paused=paused, is_stop_file=is_stop_file)
+    if paused:
+        mtime = os.path.getmtime(os.path.join(session_path, '.pause_state'))
+        iso_time = datetime.fromtimestamp(mtime).isoformat()
+        pause_state.update({'paused_time': iso_time})
+    return pause_state
 
 
-def toggle_pause(microscope_id: str):
-    pause_file = os.path.join(os.getenv('TEMPDIR'), f'.pause_{microscope_id}')
+def session_full_state(session_id: str):
+    from Smartscope.core.models import ScreeningSession
+
+    def _iso(dt):
+        return dt.isoformat() if dt else None
+
+    obj = ScreeningSession.objects.get(pk=session_id)
+    process = obj.process_set.first()
+    grids = list(obj.autoloadergrid_set.all().values("name", "status", "start_time", "last_update"))
+    # collecting state data
+    statuses = [
+        {'type': 'session_status', 'status': 'configured', 'object_type': None, 'update_time': _iso(obj.creation_time)}
+    ]
+    if process is not None:
+        statuses.append({'type': 'session_status', 'status': 'running', 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.start_time)})
+        for gr in grids:
+            if gr['start_time']:
+                statuses.append({'type': 'session_status', 'status': 'running', 'object_type': f"GR:S:{gr['name']}", 'update_time': _iso(gr['start_time'])})
+                if gr['status'] == 'complete':
+                    statuses.append(
+                        {'type': 'session_status', 'status': 'running', 'object_type': f"GR:E:{gr['name']}", 'update_time': _iso(gr['last_update'])}
+                    )
+        if process.status != 'running':
+            statuses.append({'type': 'session_status', 'status': process.status, 'object_type': f'PR:{process.PID}', 'update_time': _iso(process.end_time)})
+
+    disk_status = disk_space(settings.AUTOSCREENDIR)
+    # collecting logs files
+    backlog = []
+    out = read_file_line(obj.directory, 'run.out', nline=100)
+    backlog.extend({'line': l, 'process_type': 'run_out'} for l in out)
+
+    proc = read_file_line(obj.directory, 'proc.out', nline=100)
+    backlog.extend({'line': l, 'process_type': 'proc_out'} for l in proc)
+
+    full_state = statuses + [
+        {'type': 'log_batch', 'lines': backlog},
+        {'type': 'disk_status', 'disk_usage': disk_status}
+    ]
+
+    # collecting pause state if session is still active
+    check_output = check_pause(str(obj.directory))
+    if check_output['paused']:
+        full_state.append(
+                {'type': 'session_pause', 'status': 'signal_send', 'update_time': check_output['paused_time']}
+        )
+    pause_setup = 'pause_set' if check_output['pause'] else 'pause_unset'
+    full_state.append(
+        {'type': 'session_pause_conf', 'status': pause_setup}
+    )
+
+    return full_state
+
+
+def toggle_pause(session_path: str):
+    pause_file = os.path.join(session_path, '.pause')
     if os.path.isfile(pause_file):
         os.remove(pause_file)
         print(json.dumps(dict(pause=False)))
@@ -197,16 +259,16 @@ def regroup_bis_and_select(grid_id, square_id):
         select_areas('square', square.pk, grid.params_id.holes_per_square)
 
 
-def continue_run(next_or_continue, microscope_id):
+def continue_run(next_or_continue, session_path):
     if next_or_continue == "next":
-        open(os.path.join(os.getenv('TEMPDIR'), f'next_{microscope_id}'), 'w').close()
-    os.remove(os.path.join(os.getenv('TEMPDIR'), f'paused_{microscope_id}'))
+        open(os.path.join(session_path, '.next'), 'w').close()
+    os.remove(os.path.join(session_path, '.pause_state'))
 
     print(json.dumps({'continue': next_or_continue}))
 
 
-def stop_session(sessionid):
-    open(os.path.join(os.getenv('TEMPDIR'), f'{sessionid}.stop'), 'w').close()
+def stop_session(session_path):
+    open(os.path.join(session_path, '.stop'), 'w').close()
 
 
 def download_testfiles(overwrite=False):
@@ -341,7 +403,7 @@ def export_grid(grid_id: str, export_to: str = ''):
 
 
 
-def export_session(session_id: str):
+def export_session(session_id: str, export_to: str = ''):
     """
     Exports all grids from a session by calling the export_grid function.
 
@@ -373,7 +435,7 @@ def export_session(session_id: str):
         # Call export_grid function for each grid
         for grid in grids:
             print(f"Exporting grid: {grid.id}")
-            export_grid(grid.id)
+            export_grid(grid.id, export_to)
 
     except ScreeningSession.DoesNotExist:
         print(f"Session ID: {session_id} does not exist.")
@@ -485,7 +547,38 @@ def add_to_training_set(mag_level: str, id: str, dataset_name:str,export_type='y
     from Smartscope.core.utils.training_data import add_to_training_set
     add_to_training_set(mag_level, id, dataset_name,export_type, output_directory)
 
+def save_jeol_optics(detector_id:str, mag_level:Literal['atlas', 'square', 'medium_mag', 'high_mag']):
+    from .models import Detector as DetectorModel
+    from .interfaces.microscope import Detector, AtlasSettings
+    from .interfaces.microscope_methods import select_microscope_interface
+    if mag_level not in ['atlas', 'square', 'medium_mag', 'high_mag']:
+        print(f'Mag level {mag_level} not recognized. Please choose from atlas, square, medium_mag, high_mag.')
+        return
+    detector = DetectorModel.objects.get(pk=detector_id)
+    if detector is None:
+        print(f'Could not find detector with name {detector_id}')
+        return
+    microscope_id = detector.microscope_id
+    if microscope_id.vendor != 'JEOL':
+        print(f'Microscope {microscope_id} is not a JEOL. This function is only compatible with JEOL microscopes.')
+        return
+    scopeInterface, microscope, additional_settings = select_microscope_interface(microscope_id)
 
+    with scopeInterface(
+            microscope = microscope.model_validate(microscope_id),
+            detector= Detector.model_validate(detector) ,
+            atlas_settings= AtlasSettings.model_validate(detector),
+            additional_settings=additional_settings,
+            close_valves_on_disconnect=False
+        ) as scope:
+        scope.logger.info(f'Setting lens data for mag level {mag_level}')
+        len_file = getattr(scope.microscope, f'{mag_level}_lens_file')
+        scope.save_lens_data(len_file)
+
+def clear_cache():
+    from django.core.cache import cache
+    cache.clear()
+    print('Cache cleared.')
 
 def nextpyp_request_token(url_base: str, userid: str):
     """Request a nextPYP app token with every permission the NextPYP preprocessing pipeline needs.

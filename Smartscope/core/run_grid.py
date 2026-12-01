@@ -2,8 +2,6 @@ import os
 import sys
 import time
 import logging
-import numpy as np
-from scipy.spatial.distance import cdist
 from typing import Union
 from pathlib import Path
 from django.utils import timezone
@@ -28,8 +26,10 @@ from .protocols import get_or_set_protocol
 from .preprocessing_pipelines import load_preprocessing_pipeline
 from .db_manipulations import update, queue_atlas, add_targets
 from .selection.strategies import TARGET_SELECTION_STRATEGIES
-from .navigation import get_queue, get_target_priority, NAVIGATION_STRATEGIES, TargetPriority
+from .navigation import get_queue, get_target_priority, load_navigation_strategy, NAVIGATION_STRATEGIES, TargetPriority
 from .stats import count_completed
+from .reregistration.reregister import reregister_if_reloaded
+from .utils.ws_channel_layer_msg import broadcast_session_status
 
 logger = logging.getLogger(__name__)
 
@@ -73,30 +73,45 @@ def run_grid(
     logger.info(f"Create and then enter into Grid directory={grid.directory}")
     os.chdir(grid.directory)
     params = grid.params_id
+    
+    if params.multishot_per_hole:
+        logger.debug('Multishot per hole enabled. Verifying multishot.json file exists.')
+        mutlishot_file = Path(grid.directory,'multishot.json')
+        multishot = RunHole.load_multishot_from_file(mutlishot_file)
+        if multishot is None:
+            logger.error('\n\n\tMultishot enabled but not configured.\n\tPlease configure multishot per hole in the Collection Parameters or disable it.\n\n')
+            update(grid, status=GridStatus.ERROR)
+            raise KeyboardInterrupt()
 
     protocol = get_or_set_protocol(grid)
     preprocessing = load_preprocessing_pipeline(Path('preprocessing.json'))
     preprocessing.start(grid)
-    check_stop_flag(session_id)
+    check_stop_flag(str(session.directory), session_id)
     atlas = queue_atlas(grid)
 
     # scope
-    runScopeProtocolSteps(
-        scope,
-        protocol.preImaging.steps,
-        params,
-        grid
-    )
-    update(grid, loading_time=timezone.now())
-    check_stop_flag(session_id)
+    if not skip_loading:
+        # Set by interfaces that can tell whether loading moved the grid; None (unknown)
+        # keeps the old behaviour of counting every start as a load.
+        scope.cartridge_loaded = None
+        runScopeProtocolSteps(
+            scope,
+            protocol.preImaging.steps,
+            params,
+            grid
+        )
+        if scope.cartridge_loaded is not False:
+            grid = update(grid, loading_time=timezone.now())
+        else:
+            logger.info('Grid was already loaded, keeping its loading time')
+    check_stop_flag(str(session.directory), session_id)
 
-    needs_reregistations = grid.unloading_time is not None and grid.loading_time > grid.unloading_time
-    if needs_reregistations:
-        logger.info('NOT IMPLEMENTED YET. Re-registering grid after re-loading')
-        # reregister_grid(scope, grid, protocol)
+    reregister_if_reloaded(scope, grid, protocol, method=os.getenv('REREGISTRATION_METHOD', 'search_mag'))
 
     SELECTION_STRATEGY = TARGET_SELECTION_STRATEGIES['original']
-    NAVIGATION_STRATEGY = NAVIGATION_STRATEGIES['original']
+    navigation_strategy_name = load_navigation_strategy(Path('navigation.json'))
+    NAVIGATION_STRATEGY = NAVIGATION_STRATEGIES.get(navigation_strategy_name, NAVIGATION_STRATEGIES['original'])
+    broadcast_session_status(session_id, "running", 'update', timezone.now(), f'GR:S:{grid.name}')
     # run acquisition
     if atlas.status == status.QUEUED or atlas.status == status.STARTED:
         atlas = update(atlas, status=status.STARTED)
@@ -148,7 +163,10 @@ def run_grid(
             montage = Montage(name=atlas.name)
             montage.load_or_process()
         selector_wrapper(protocol.atlas.targets.selectors, atlas, montage=montage)
-        # SimSiamEmbedding().run(mag_level='square', grid_id=grid.grid_id)
+        try:  # once per grid, so run inference + clustering synchronously
+            SimSiamEmbedding().run_with_clustering(grid.grid_id, 'square')
+        except Exception:
+            logger.exception(f'SimSiam square inference/clustering failed for {grid}')
         selection_strategy = SELECTION_STRATEGY(n_targets=params.squares_num)
         selected = selection_strategy.select(atlas)
         print(f'Selected {len(selected)} targets from atlas')
@@ -173,14 +191,31 @@ def run_grid(
     # state from a previous interrupted run.
     for sq in grid.squaremodel_set.filter(status__in=[status.ACQUIRED,status.QUEUED_FOR_PROCESSING,status.PROCESSED]):
         logger.info(f'Re-dispatching processing task for previously acquired square {sq}')
-        process_square_image_task.delay(sq.square_id, grid.grid_id, microscope.microscope_id)
+        process_square_image_task.delay(sq.square_id, str(sq.working_dir), grid.grid_id, microscope.microscope_id)
         if sq.status != status.QUEUED_FOR_PROCESSING:
             update(sq, status=status.QUEUED_FOR_PROCESSING)
+
+    # Recovery: SimSiam clustering is debounced and async, so an interrupted run (or a failed
+    # clustering) can leave it behind the embeddings. Re-request it; display-only, never blocks the run.
+    try:
+        simsiam = SimSiamEmbedding()
+        if not simsiam.is_embedding_data(grid, 'square') or simsiam.is_clustering_stale(grid, 'square'):
+            logger.info(f'SimSiam square embeddings/clustering missing or stale for {grid}, running now')
+            simsiam.run_with_clustering(grid.grid_id, 'square')
+    except Exception:
+        logger.exception(f'SimSiam square inference/clustering failed for {grid}')
+    try:
+        simsiam = SimSiamEmbedding()
+        if simsiam.is_clustering_stale(grid, 'hole'):
+            logger.info(f'SimSiam hole clustering is stale for {grid}, requesting a refresh')
+            simsiam.request_clustering(grid.grid_id, 'hole', delay=0)
+    except Exception:
+        logger.exception(f'Could not check/request SimSiam clustering for {grid}')
 
     running = True
     is_done = False
     while running:
-        check_stop_flag(session_id)
+        check_stop_flag(str(session.directory), session_id)
         grid = update(grid, refresh_from_db=True, last_update=None)
         params = grid.params_id
         if params.max_exposures_for_grid > 0 and count_completed(grid) >= params.max_exposures_for_grid:
@@ -257,20 +292,20 @@ def run_grid(
                     square
                 )
                 square = update(square, status=status.ACQUIRED, completion_time=timezone.now())
-            process_square_image_task.delay(square.square_id, grid.grid_id, microscope.microscope_id)
+            process_square_image_task.delay(square.square_id, str(square.working_dir), grid.grid_id, microscope.microscope_id)
             square = update(square, status=status.QUEUED_FOR_PROCESSING)
         elif is_done:
-            microscope_id = microscope.pk
-            tmp_file = os.path.join(settings.TEMPDIR, f'.pause_{microscope_id}')
+            tmp_file = os.path.join(str(session.directory), '.pause')
             if os.path.isfile(tmp_file) or scope.microscope.loaderSize == 1:
-                paused = os.path.join(settings.TEMPDIR, f'paused_{microscope_id}')
+                paused = os.path.join(str(session.directory), '.pause_state')
                 open(paused, 'w').close()
                 update(grid, status=GridStatus.PAUSED)
+                broadcast_session_status(session_id, 'signal_send', 'pause', timezone.now())
                 logger.info('SerialEM is paused')
                 while os.path.isfile(paused):
                     sys.stdout.flush()
                     time.sleep(3)
-                next_file = os.path.join(settings.TEMPDIR, f'next_{microscope_id}')
+                next_file = os.path.join(str(session.directory), f'.next')
                 if os.path.isfile(next_file):
                     os.remove(next_file)
                     running = False
@@ -290,8 +325,10 @@ def run_grid(
     else:
         update(grid, status=GridStatus.COMPLETED)
         logger.info('Grid finished')
-        scope.unload_grid()
-        update(grid, unloading_time=timezone.now())
+        scope.unload_grid()  # Rado - for testing, do not unload the grid after finishing it
+        grid_term_time = timezone.now()
+        update(grid, unloading_time=grid_term_time)
+        broadcast_session_status(session_id, "running", 'update', grid_term_time, f'GR:E:{grid.name}')
         return 'finished'
 
 # class TargetPriority(Enum):
@@ -320,22 +357,20 @@ def run_grid(
 #         order_by('square_id__completion_time', 'number').first()
 #     return square, hole#[h for h in holes if not h.bisgroup_acquired]
 
-def get_stop_file(session_id: str, default=None) -> Union[Path,None]:
-    stop_file = Path(settings.TEMPDIR, f'{session_id}.stop')
-    if stop_file.exists():
-        logger.debug(f'Stop file {stop_file} found.')
-        return stop_file
-    return default
 
-def clear_stop_file(session_id: str) -> bool:
-    stop_file = get_stop_file(session_id)
-    if stop_file is None:
+def clear_stop_file(session_path: str) -> bool:
+    stop_file = Path(session_path, '.stop')
+    if not stop_file.exists():
         return False
-    stop_file.unlink()
-    return True
+    else:
+        logger.debug(f'Stop file {stop_file} found.')
+        stop_file.unlink()
+        return True
 
-def check_stop_flag(session_id: str):
-    if clear_stop_file(session_id):
+
+def check_stop_flag(session_path: str, session_id: str):
+    if clear_stop_file(session_path):
+        broadcast_session_status(session_id, 'killed', 'update', timezone.now())
         raise KeyboardInterrupt()
 
 
@@ -365,36 +400,3 @@ def runScopeProtocolSteps(
         if output is not None:
             instance = output
     return output
-
-def reregister_grid(scope, grid, protocol):
-    logger.info('Re-registering grid')
-    completed_squares = list(grid.squaremodel_set.filter(status=status.COMPLETED))
-    if len(completed_squares) < 2:
-        logger.info('Not enough completed squares to re-register grid')
-        return
-    coords = []
-    for square in completed_squares:
-        coordinates = square.finders.first()
-        coords.append((coordinates.stage_x, coordinates.stage_y))
-
-    coords_np = np.asarray(coordinates, dtype=float)
-    # use scipy cdist to compute pairwise distances
-    D = cdist(coords_np, coords_np, metric='euclidean')
-
-    i, j = np.unravel_index(int(np.argmax(D)), D.shape)
-    maxd = float(D[i, j])
-    pair = (completed_squares[i], completed_squares[j])
-
-    logger.info(f'Farthest squares: {pair[0]} and {pair[1]}, distance={maxd}')
-
-    old_positions = []
-    new_positions = []
-    for square in pair:
-        new_positions.append(PROTOCOL_COMMANDS_FACTORY['reregister_square'](scope, grid.params_id, square))    
-        old_positions.append(square.stage_coords)
-    
-    # Compute rotation and translation
-    old_positions = np.array(old_positions)
-    new_positions = np.array(new_positions)
-    
-    

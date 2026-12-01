@@ -14,20 +14,26 @@ logger = logging.getLogger(__name__)
 
 class SerialEMLogger(MicroscopeLogger):
 
+    def _echo(self, msg: str):
+        try:
+            sem.Echo(msg)
+        except Exception:
+            pass
+
     def info(self, message:str):
         msg = self._create_message(message, self.prefix, self.info_prefix)
         logger.info(msg)
-        sem.Echo(msg)
-    
+        self._echo(msg)
+
     def debug(self, message: str):
         msg = self._create_message(message, self.prefix, self.debug_prefix)
         logger.debug(msg)
-        sem.Echo(msg)
-    
+        self._echo(msg)
+
     def error(self, message: str):
         msg = self._create_message(message, self.prefix, self.error_prefix)
         logger.debug(msg)
-        sem.Echo(msg)
+        self._echo(msg)
 
 class SerialemInterface(MicroscopeInterface):
     logger = SerialEMLogger()
@@ -69,19 +75,21 @@ class SerialemInterface(MicroscopeInterface):
         sem.SetBinning('S', int(binning))
         self.logger.info(f'Eucentric heigh done, setting Search binning back to {binning}.')
     
-    def eucentric_height_after_distance(self, tilt_to:int=10, increments:int=-5, max_movement:int=200, distance_threshold:int=400):
+    def eucentric_height_after_distance(self, distance_threshold:int=400, method:str='eucentricHeight'):
         last_eucentric_height_distance = self.state.get_last_eucentric_distance()
         if last_eucentric_height_distance < distance_threshold:
             self.logger.info(f'Last eucentric height distance was {last_eucentric_height_distance} um (Threshold {distance_threshold} um), skipping eucentric height by tilt.')
             return
         self.logger.info(f'Last eucentric height distance was {last_eucentric_height_distance} um (Threshold {distance_threshold} um), running eucentric height by tilt.')
-        self.eucentricHeight(tilt_to, increments, max_movement)
+        methods = {'eucentricHeight': self.eucentricHeight, 
+                    'eucentricity_by_focus': self.eucentricity_by_focus, 
+                    'eucentricity_by_beam_tilt': self.eucentricity_by_beam_tilt}
+        methods[method]()
 
     def eucentricity_by_beam_tilt(self, max_movement:int=200, beam_tilt_angle:int=2):
         binning = sem.ReportBinning('V')
         self.logger.info(f'Doing eucentric height by beam tilt, setting View binning to 4.')
         sem.SetBinning('V', 4)
-        sem.GoToLowDoseArea('V')
 
         target_Z = sem.ReportLDDefocusOffset('V')
         sem.SetEucentricFocus(1)
@@ -120,7 +128,7 @@ class SerialemInterface(MicroscopeInterface):
         binning = sem.ReportBinning('V')
         self.logger.info(f'Doing eucentric height, setting View binning to 4.')
         sem.SetBinning('V', 4)
-        sem.GoToLowDoseArea('V')
+        self.set_medium_mag_optics()
         sem.Eucentricity(1)
         self.logger.info(f'Eucentric heigh done, setting View binning back to {binning}.')
         sem.SetBinning('V', int(binning))
@@ -135,7 +143,7 @@ class SerialemInterface(MicroscopeInterface):
         self.logger.info(f'Doing eucentric height by beam tilt, setting View binning to 4.')
         binning = sem.ReportBinning('V')
         sem.SetBinning('V', 4)
-        sem.GoToLowDoseArea('V')
+        self.set_medium_mag_optics()
         sem.Eucentricity(-1,-1)
         self.logger.info(f'Eucentric heigh done, setting View binning back to {binning}.')
         sem.SetBinning('V', int(binning))
@@ -154,6 +162,8 @@ class SerialemInterface(MicroscopeInterface):
         return sem.ReportStageXYZ()
     
     def set_atlas_optics(self):
+        if self.state.current_mag == 'atlas':
+            return
         self.logger.info('Setting atlas optics')
         self.logger.debug('Deactivating low dose mode')
         sem.SetLowDoseMode(0)
@@ -164,8 +174,11 @@ class SerialemInterface(MicroscopeInterface):
         self.logger.debug('Setting C2 percent')
         sem.SetPercentC2(self.atlas_settings.c2)
         self.logger.info('Done setting atlas optics')
+        self.state.current_mag = 'atlas'
     
     def set_atlas_optics_delay(self, delay:int=1):
+        if self.state.current_mag == 'atlas':
+            return
         self.logger.info(f'Setting atlas optics with a {delay} sec delay between each command.')
         self.logger.debug('Deactivating low dose mode')
         sem.SetLowDoseMode(0)
@@ -180,17 +193,25 @@ class SerialemInterface(MicroscopeInterface):
         sem.SetPercentC2(self.atlas_settings.c2)
         time.sleep(delay)
         self.logger.info('Done setting atlas optics')
+        self.state.current_mag = 'atlas'
 
     def set_atlas_optics_imaging_state(self, state_name:str='Atlas'):
+        if self.state.current_mag == 'atlas':
+            return
         self.logger.info(f'Setting atlas optics from the {state_name} imaging state')
         sem.GoToImagingState(state_name)
         self.logger.info('Done setting atlas optics')
+        self.state.current_mag = 'atlas'
 
     
     def reset_stage(self):
         self.logger.info(f'Resetting stage to center.')
         sem.TiltTo(0)
         sem.MoveStageTo(0,0,0)
+        
+    def delay(self, delay:int=1, units:str='s'):
+        self.logger.info(f'Delaying for {delay} {units}')
+        sem.Delay(delay, units)
 
     def remove_slit(self):
         if not self.detector.energyFilter:
@@ -200,7 +221,6 @@ class SerialemInterface(MicroscopeInterface):
             sem.SetSlitIn(0)
         
     def atlas(self, size, file=''):
-        self.state.current_mag = 'atlas'
         sem.OpenNewMontage(size[0],size[1], file)
         sem.SetMontageParams(1)
         sem.ParamSetToUseForMontage(1)
@@ -213,7 +233,6 @@ class SerialemInterface(MicroscopeInterface):
         self.logger.info('Atlas acquisition finished')
 
     def atlas_in_low_dose_search(self, size, file=''):
-        self.state.current_mag = 'atlas'
         sem.GoToLowDoseArea('S')
         sem.SetEucentricFocus()
         sem.ParamSetToUseForMontage(3)
@@ -256,12 +275,20 @@ class SerialemInterface(MicroscopeInterface):
         sem.Trial()
         self.state.last_autocenter_time = time.time()
 
-    def square(self, file=''):
-        self.state.current_mag = 'square'
+    def set_square_mag_optics(self):
+        if self.state.current_mag == 'square':
+            return
         sem.SetLowDoseMode(1)
         sem.GoToLowDoseArea('S')
+        self.state.current_mag = 'square'
+        
+
+    def square(self, file=''):
+        self.set_square_mag_optics() # Rado
         self.checkDewars()
         self.checkPump()
+        sem.Search() # Rado - to prevent image blur - the first image is always blurred for some reason
+        sem.Delay(2, 's') # Rado
         sem.Search()
         self.save_image(file)
         self.logger.info('Square acquisition finished')
@@ -274,10 +301,10 @@ class SerialemInterface(MicroscopeInterface):
         return area_x_um, area_y_um
 
     def medium_mag_montage(self, size, file=''):
-        self.state.current_mag = 'medium_mag_montage'
+        self.set_medium_mag_optics()
         sem.ParamSetToUseForMontage(2)
         sem.OpenNewMontage(size[0],size[1], file)
-        sem.SetMontageParams(2)
+        sem.SetMontageParams(2,)
         
         self.checkDewars()
         self.checkPump()
@@ -309,12 +336,12 @@ class SerialemInterface(MicroscopeInterface):
     def find_square_center_microns(self):
         sem.Search()
         sem.Delay(0.2, 's')
-        square, shape_x, shape_y, _, _, _ = self.buffer_to_numpy()
+        square, shape_x, shape_y, binning, _, _ = self.buffer_to_numpy() # Rado
         _, square_center, _ = find_square(square)
         im_center = (square.shape[1] // 2, square.shape[0] // 2)
         diff = square_center - np.array(im_center)
         self.logger.info(f'Found square center: {square_center}. Image-shifting by {diff} pixels')
-        sem.ImageShiftByPixels(int(diff[0]), -int(diff[1]))
+        sem.ImageShiftByPixels(int(binning*diff[0]), -int(binning*diff[1])) # Rado - ImageShiftByPixels shifts in unbinned pixels!
         shift = sem.ReportImageShift()[-2:]
         return shift
 
@@ -325,12 +352,12 @@ class SerialemInterface(MicroscopeInterface):
             self.logger.info('Running square realignment')
             sem.Search()
             sem.Delay(0.2, 's')
-            square, shape_x, shape_y, _, _, _ = self.buffer_to_numpy()
+            square, shape_x, shape_y, binning, _, _ = self.buffer_to_numpy() # Rado
             _, square_center, _ = find_square(square)
             im_center = (square.shape[1] // 2, square.shape[0] // 2)
             diff = square_center - np.array(im_center)
             self.logger.info(f'Found square center: {square_center}. Image-shifting by {diff} pixels')
-            sem.ImageShiftByPixels(int(diff[0]), -int(diff[1]))
+            sem.ImageShiftByPixels(int(binning*diff[0]), -int(binning*diff[1])) # Rado - ImageShiftByPixels shifts in unbinned pixels!
             sem.ResetImageShift()
             if max(diff) < max(square.shape) // 4:
                 self.logger.info('Done.')
@@ -345,7 +372,7 @@ class SerialemInterface(MicroscopeInterface):
     def realign_to_square_medium_mag(self, max_image_shift:float=7.0):
         self.tiltTo(0)
         init_x, init_y, init_z = sem.ReportStageXYZ()
-        sem.GoToLowDoseArea('V')
+        self.set_medium_mag_optics()
         image_shift_steps = [(0,0), 
                              (max_image_shift,0), 
                              (np.cos(0.78)*max_image_shift, np.sin(0.78)*max_image_shift), 
@@ -381,12 +408,12 @@ class SerialemInterface(MicroscopeInterface):
         while True:
             sem.View()
             self.logger.info('Running square realignment')
-            square, shape_x, shape_y, _, _, _ = self.buffer_to_numpy()
+            square, shape_x, shape_y, binning, _, _ = self.buffer_to_numpy() # Rado
             _, square_center, _ = find_square(square)
             im_center = (square.shape[1] // 2, square.shape[0] // 2)
             diff = (square_center - np.array(im_center))*2
             self.logger.info(f'Found square center: {square_center}. Image-shifting by {diff} pixels')
-            sem.ImageShiftByPixels(int(diff[0]), -int(diff[1]))
+            sem.ImageShiftByPixels(int(binning*diff[0]), -int(binning*diff[1])) #  Rado - ImageShiftByPixels shifts in unbinned pixels!
             sem.ResetImageShift()
             shift_lenght_in_pixels = np.linalg.norm(diff)
             max_image_size = np.max(square.shape)
@@ -411,7 +438,7 @@ class SerialemInterface(MicroscopeInterface):
         return sem.ReportAlignShift()
     
     def align_to_coord(self, coord):
-        sem.ImageShiftByPixels(coord[0], coord[1])
+        sem.ImageShiftByPixels(coord[0], -coord[1])  # Rado - the binning has to be multiplied in protocol_commands.py
         sem.ResetImageShift()
         return sem.ReportStageXYZ()
     
@@ -438,10 +465,16 @@ class SerialemInterface(MicroscopeInterface):
         self.hole_crop_size = int(shape_x)
         self.has_hole_ref = True
 
-    def acquire_medium_mag(self):
-        self.state.current_mag = 'hole'
+    def set_medium_mag_optics(self):
+        if self.state.current_mag == 'medium_mag':
+            return
+        sem.SetLowDoseMode(1)
         sem.GoToLowDoseArea('V')
+        self.state.current_mag = 'medium_mag'
         time.sleep(1)
+
+    def acquire_medium_mag(self):
+        self.set_medium_mag_optics()
         self.checkDewars()
         self.checkPump()
         sem.View()
@@ -463,6 +496,8 @@ class SerialemInterface(MicroscopeInterface):
             self.state.eucentricDefocus = sem.ReportDefocus()
 
     def roll_defocus(self, def1, def2, step):
+
+        ###THIS NEEDS TO BE LOOKED AT. SHOULDN'T CHANGE THE MAG HERE.
         sem.GoToLowDoseArea('Record')
         self.save_eucentric_focus()
         self._rollDefocus(def1, def2, step)
@@ -518,9 +553,44 @@ class SerialemInterface(MicroscopeInterface):
             """
         )
         sem.ConnectToSEM(self.microscope.port, self.microscope.ip)
+        self.start_live_view()
         sem.SetDirectory(self.microscope.directory)
         sem.ClearPersistentVars()
         sem.AllowFileOverwrite(1)
+
+    def start_live_view(self):
+        """Has SerialEM share each new image and start the watcher that publishes
+        them for the web UI. Set live_view to false in the microscope's settings
+        file to leave it off.
+
+        Never raises: the live view must not keep a session from starting.
+        """
+        try:
+            from Smartscope.core.live_view import install_watcher
+            settings = self.additional_settings or {}
+            enabled = settings.get('live_view', True) if isinstance(settings, dict) else getattr(settings, 'live_view', True)
+            if not enabled:
+                return
+            # Older versions answer an unknown property with a message box.
+            if not sem.IsVersionAtLeast('40300', '20260304'):
+                logger.info('Live view is off: it needs a SerialEM 4.3 beta built on or after 4 March 2026.')
+                return
+            # SerialEM writes its image list where it was started, which is only
+            # readable before SetDirectory and is usually where the settings file is.
+            started_in = [sem.ReportDirectory()]
+            try:
+                settings_file = sem.ReportSettingsFile()
+                if not isinstance(settings_file, str):
+                    settings_file = settings_file[0]
+                started_in.append(str(PureWindowsPath(settings_file).parent))
+            except Exception as err:
+                logger.debug(f'Could not read the SerialEM settings file location: {err}')
+            watcher = install_watcher(self.microscope.scopePath, self.microscope.directory, started_in)
+            sem.SetProperty('SaveNewImageToShrMem', 1)
+            sem.CreateProcess(watcher)
+            logger.info(f'Live view started with {watcher}')
+        except Exception as err:
+            logger.warning(f'Could not start the live view: {err}')
 
     def setup(self, saveframes:bool, frames_dir:str='', framesName=None):
         if saveframes:
@@ -535,7 +605,6 @@ class SerialemInterface(MicroscopeInterface):
             # sem.SetDoseFracParams('R', 1, 0, 0)
 
         sem.KeepCameraSetChanges('R')
-        sem.SetLowDoseMode(1)
         sem.SetBufferImageTimeout(5)
 
     def refineZLP(self, zerolossDelay:float):
@@ -566,7 +635,10 @@ class SerialemInterface(MicroscopeInterface):
                 sem.SetColumnOrGunValve(0)
             except:
                 logger.warning("Could not close the column valves, still disconnecting from SerialEM")
-        sem.Exit(1)
+        try:
+            sem.Exit(1)
+        except Exception:
+            pass
 
     def load_grid(self, position):
         if self.microscope.loaderSize > 1:
@@ -579,6 +651,9 @@ class SerialemInterface(MicroscopeInterface):
             
             if slot_status == -1:
                 raise ValueError(f'SerialEM return an error when reading slot {position} of the autoloader.')
+            # Tells run_grid whether the grid actually moved, so a grid that was already
+            # on the stage is not re-registered again.
+            self.cartridge_loaded = slot_status == 1
             if slot_status == 1:
                 self.logger.info(f'Autoloader position is occupied')
                 self.logger.info(f'Loading grid {position}')
@@ -628,7 +703,9 @@ class SerialemInterface(MicroscopeInterface):
     def image_shift_by_microns(self,isX,isY,tiltAngle, afis:bool=False, goToRecord=True, delay_multiplier=1, additional_delay=0):
         self.logger.debug(f'Image shift by microns: {isX}, {isY}, {tiltAngle}, {afis}, {goToRecord}, {delay_multiplier}, {additional_delay}')
         if goToRecord:
+            ##THIS SEEMS UNESSESARY
             sem.GoToLowDoseArea('Record')
+        isY = isY*np.cos(math.radians(tiltAngle))
         sem.ImageShiftByMicrons(isX - self.state.imageShiftX, isY - self.state.imageShiftY, delay_multiplier, int(afis))
         if goToRecord:
             self.state.imageShiftX = isX
@@ -665,6 +742,14 @@ class SerialemInterface(MicroscopeInterface):
         return sem.ReportProperty(property_name)
     
 
+    def set_high_mag_optics(self):
+        if self.state.current_mag == 'high_mag':
+            return
+        sem.SetLowDoseMode(1)
+        sem.GoToLowDoseArea('Record')
+        self.state.current_mag = 'high_mag'
+    
+
     def report_aperture_size(self, aperture:int):
         aperture_size = self.state.get_aperture_state(aperture)
         if not aperture_size is None:
@@ -692,11 +777,11 @@ class SerialemInterface(MicroscopeInterface):
         time.sleep(wait)
         self.state.set_aperature_state(aperture, aperture_size)
 
-    def set_apertures_for_highmag(self, highmag_aperture_size:int, objective_aperture_size:int):
+    def set_apertures_for_high_mag(self, condenser_aperture_size:int, objective_aperture_size:int):
         if not self.microscope.apertureControl:
             return
         self.insert_aperture(self.apertures.OBJECTIVE, objective_aperture_size)
-        self.insert_aperture(self.apertures.CONDENSER, highmag_aperture_size)
+        self.insert_aperture(self.apertures.CONDENSER, condenser_aperture_size)
 
     def set_apertures_for_lowmag(self):
         if not self.microscope.apertureControl:
@@ -706,6 +791,16 @@ class SerialemInterface(MicroscopeInterface):
             self.remove_aperture(self.apertures.CONDENSER)
             return
         self.insert_aperture(self.apertures.CONDENSER, self.atlas_settings.atlas_c2_aperture)
+    
+    def set_apertures_for_square_mag(self):
+        if not self.microscope.apertureControl:
+            return
+        self.set_apertures_for_lowmag()
+    
+    def set_apertures_for_medium_mag(self, condenser_aperture_size:int, objective_aperture_size:int):
+        if not self.microscope.apertureControl:
+            return
+        self.set_apertures_for_high_mag(condenser_aperture_size, objective_aperture_size)
 
     def autofocus_after_distance(self, def1, def2, step, distance):
         last_autofocus_distance = self.state.get_last_autofocus_distance()
@@ -726,7 +821,7 @@ class SerialemInterface(MicroscopeInterface):
             return
         
     def set_highmag_counting_mode(self):
-        if self.detector.detectorModel in ['K2','Ceta']:
+        if self.detector.detectorModel in ['K2','Ceta','Falcon3']:
             return
         sem.SetK2ReadMode('R', 1)
         sem.SetK2ReadMode('P', 1)
@@ -739,9 +834,9 @@ class SerialemInterface(MicroscopeInterface):
         y_size_um = y_size * pixel_size / 1000
         return x_size_um, y_size_um
     
-    def set_medium_mag_size_mini_montage(self, hole_pitch_um:float=2.5):
+    def set_medium_mag_size_mini_montage(self, hole_pitch_um:float=2.5, n_pitches:float=4):
         x_size_um, y_size_um = self.check_medium_mag_size(hole_pitch_um)
-        size_to_set_um = hole_pitch_um * 4
+        size_to_set_um = hole_pitch_um * n_pitches
         num_tiles_x = max(1, math.ceil(size_to_set_um / x_size_um))
         num_tiles_y = max(1, math.ceil(size_to_set_um / y_size_um))
         self.logger.info(f'Medium mag FoV is {x_size_um:.2f} x {y_size_um:.2f} um. Mini montage size: {num_tiles_x} x {num_tiles_y} tiles.')

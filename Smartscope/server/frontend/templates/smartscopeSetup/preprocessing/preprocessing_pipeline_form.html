@@ -1,25 +1,51 @@
 <hr>
 <div class="col justify-content-center">
     <span><b>Description:</b> {{description}}</span>
+    {% if pipeline != 'smartscopePipeline' %}
+    <div class="d-flex justify-content-end flex-grow-1 mt-0 pe-2" onclick="event.stopPropagation();">
+        <div class="form-check form-switch tab-switchers position-relative mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="advancedTogglePipelineEdit">
+            <label class="form-check-label small text-nowrap" for="advancedTogglePipelineEdit">Advanced</label>
+        </div>
+    </div>
+    {% endif %}
     <form  method="post">
         {% csrf_token %}
-        
+        {% if grid_id and pipeline != 'smartscopePipeline' %}
+        {% include "forms/formFieldsBase.html" with id='customePipeline' form=form row=false col_width=8 input_ratio=40 %}
+        {% elif grid_id %}
+        {% include "forms/formFieldsBase.html" with form=form row=false col_width=8 input_ratio=40 %}
+        {% elif pipeline != 'smartscopePipeline' %}
+        {% include "forms/formFieldsBase.html" with id='customePipeline' form=form row=True %}
+        {% else %}
         {% include "forms/formFieldsBase.html" with form=form row=false %}
+        {% endif %}
         <div class="d-flex flex-row align-content-center">
-            <button type="submit" class="btn btn-primary" 
-                hx-post="{% url 'setPreprocessingPipeline' pipeline=pipeline grid_id=grid_id %}" 
-                hx-indicator="#spinner" 
-                {% if not grid_id %}
-                hx-target="#formPreprocess"
-                {% else %}
-                hx-target="#rightSidebarMenu"
-                hx-swap="outerHTML"
+            <div class="d-flex align-items-center gap-2 mt-2">
+                <button type="submit" class="btn btn-sm btn-outline-primary" style="background-color: #dfeefc"
+                    hx-post="{% url 'setPreprocessingPipeline' pipeline=pipeline grid_id=grid_id %}" 
+                    hx-indicator="#spinner" 
+                    {% if not grid_id %}
+                    hx-target="#formPreprocess"
+                    hx-swap="outerHTML"
+                    {% else %}
+                    hx-target="#modalShell"
+                    hx-swap="innerHTML"
+                    {% endif %}
+                    >
+                    Save
+                </button>
+                <div id="spinner" class="my-indicator spinner-border text-primary" role="status">
+                    <span class="sr-only"></span>
+                </div>
+                {% if success %}
+                <div class="alert alert-success py-1 px-2 mb-0 flex-grow-1 small">
+                    Preprocessing Pipeline saved successfully!
+                    <div class="small mt-0">
+                        If the preprocessing is currently running, you must stop and restart the pipeline for the new settings to be applied.
+                    </div>
+                </div>
                 {% endif %}
-                >
-                Save
-            </button>
-            <div id="spinner" class="my-indicator spinner-border text-primary" role="status">
-                <span class="sr-only"></span>
             </div>
         </div>
     </form>
@@ -27,4 +53,5 @@
 
 <script>
     $("img[id$='_help']").tooltip();
+    initAdvancedToggle('advancedTogglePipelineEdit', 'customePipeline');
 </script>

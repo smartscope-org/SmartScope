@@ -2,7 +2,6 @@ name: SPA MM-lattice Finder Precise
 atlas:
   steps:
       - setAtlasOptics
-      - setAperturesForLowMag
       - resetStage
       - removeSlit
       - atlas
@@ -13,7 +12,7 @@ atlas:
       - Size selector
 square:
   steps:
-    - setAperturesForLowMag
+    - setSquareMagOptics
     - moveStageWithAtlasToSearchOffset
     - realignToSquare
     - eucentricMediumMag
@@ -27,13 +26,14 @@ square:
       - Distance from center selector
 mediumMag:
   steps:
-    - setAperturesForHighMag
+    - setMediumMagOptics
     - setFocusPosition
     - moveStage
     - createHoleRef
     - alignToHoleRef
     - zeroImageShift
     - mediumMagHole
+    - setHighMagOptics
     - rollDefocus
     - autoFocus
     - waitDrift

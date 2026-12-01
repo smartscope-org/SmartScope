@@ -9,6 +9,8 @@ $(document).ready(async function () {
     toggleSearchBar('sidebarSessions')
     toggleCheckboxLabel()
     initBrowser()
+    adjustThirdSection()
+    $(window).on('resize', adjustThirdSection)
 })
 
 // ---- Re-init on HTMX history restore (back/forward) ----
@@ -20,9 +22,11 @@ document.addEventListener('htmx:historyRestore', async function() {
     selected()
     toggleCheckboxLabel()
     initBrowser()
+    adjustThirdSection()
 })
 
 function initBrowser() {
+    console.log('typing: init browser')
     // ---- Sidebar collapse ----
     initSidebarCollapse()
 
@@ -39,6 +43,8 @@ function initBrowser() {
 
     // ---- Sidebar resizer ----
     $('#sidebar-resizer').off('mousedown.resize').on('mousedown.resize', function(e) {
+        e.preventDefault(); // prevents text selection and default drag behavior
+
         $(document).on('mousemove.resize', function(e) {
             $('#sidebar-container').css({
                 'width': e.clientX + 'px',
@@ -48,6 +54,10 @@ function initBrowser() {
         })
         $(document).on('mouseup.resize', function() {
             $(document).off('mousemove.resize mouseup.resize')
+            $(document).one('click.resize', function(e) {
+            e.stopPropagation();
+            e.preventDefault();
+        }, true);
         })
     })
 
@@ -78,6 +88,7 @@ function initBrowser() {
                 .css('max-height', getScrollMaxHeight($above, newAbove) + 'px') 
             $below.find('#sidebarGroups, #sidebarSessions, #sidebarGrids')
                 .css('max-height', getScrollMaxHeight($below, newBelow) + 'px')
+            adjustThirdSection();
         })
 
         $(document).on('mouseup.sectionResize', function() {
@@ -97,11 +108,6 @@ function initBrowser() {
         pushState()
     })
 
-    // ---- microscopeActivity / sessionHistory collapse sidebar ----
-    document.querySelectorAll('#microscopeActivity, #sessionHistory').forEach(btn => {
-        btn.removeEventListener('click', collapseSidebar)
-        btn.addEventListener('click', collapseSidebar)
-    })
 }
 
 function initTooltips() {
@@ -121,18 +127,24 @@ function hideAllTooltips() {
 
 function initSidebarCollapse() {
   $('#sidebarCollapse').off('click.collapse').on('click.collapse', function () {
+    // e.preventDefault()
     hideAllTooltips()
     const isExpanded = parseInt($('#sidebar-container').css('width')) > 0
+    console.log('InitSidebar: ', isExpanded)
+    const hasBrowserState = ['group', 'session_id', 'grid_id'].some(
+        key => currentState[key] !== undefined
+    )
+
+    if (!hasBrowserState && !isExpanded) {
+        // not on browser page, sidebar closed -> navigate to browser page
+        // setSidebarOpen(true) will be called on DOMContentLoaded
+        window.location.href = $(this).attr('href')
+        return
+    }
+
+    // all other cases just toggle
     setSidebarOpen(!isExpanded)
   })
-}
-
-function collapseSidebar() {
-  const isExpanded = $(sidebarNav).hasClass('show');
-  if (isExpanded) {
-    hideAllTooltips()
-    setSidebarOpen(false)
-  }
 }
 
 function setSidebarOpen(open) {

@@ -1,5 +1,6 @@
 from typing import Dict
 from random import random
+import os
 import numpy as np
 import logging
 from Smartscope.core.interfaces.microscope_interface import MicroscopeInterface
@@ -9,15 +10,18 @@ logger = logging.getLogger(__name__)
 
 def setAtlasOptics(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs)  -> None:
     """Set the microscope mag, spot size and C2 current for the atlas based on the chosen detector."""
+    scope.set_apertures_for_lowmag()
     scope.set_atlas_optics()
 
 def setAtlasOpticsDelay(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs)  -> None:
     """Same as setAtlasOptics with delays between each commands."""
     delay=content.get('delay',1)
+    scope.set_apertures_for_lowmag()
     scope.set_atlas_optics_delay(delay=delay)
 
 def setAtlasOpticsImagingState(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
     """Sets the atlas optics from an Imaging State named "Atlas"."""
+    scope.set_apertures_for_lowmag()
     scope.set_atlas_optics_imaging_state(state_name='Atlas')
 
 def resetStage(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs)  -> None:
@@ -86,7 +90,7 @@ def moveStageWithAtlasToSearchOffset(scope:MicroscopeInterface,params,instance, 
     """Moves the stage to the instance position with an offset"""
     offset_x = scope.atlas_settings.atlas_to_search_offset_x + scope.state.lastSquareCenteringShiftX
     offset_y = scope.atlas_settings.atlas_to_search_offset_y + scope.state.lastSquareCenteringShiftY
-    finder = instance.finders.first()
+    finder = instance.finders.order_by('-created_at').first()
     stage_args = [finder.stage_x + offset_x, finder.stage_y + offset_y]
     if instance.prefix.lower() != 'square':
         stage_args.append(finder.stage_z)
@@ -111,10 +115,16 @@ def eucentricSearch(scope:MicroscopeInterface,params,instance, content:Dict, *ar
     
     However, this is less precise than Eucentricty and should be avoided when using Falcon detectors or when setting up for data collection.
     """
+    if scope.microscope.narrowGapPolepiece:
+        logger.info('Narrow gap polepiece detected, using eucentricity by focus instead of stage tilt.')
+        scope.eucentricity_by_focus()
     scope.eucentricHeight()
 
 def eucentricMediumMag(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
     """Calculates eucentricity using the View preset. Equivalent to Eucentric Rough."""
+    if scope.microscope.narrowGapPolepiece:
+        logger.info('Narrow gap polepiece detected, using eucentricity by focus instead of stage tilt.')
+        scope.eucentricity_by_focus()
     scope.eucentricity()
     instance.eucentricity_refined = True
     instance.save()
@@ -156,6 +166,22 @@ def loadHoleRef(scope:MicroscopeInterface,params,instance, content:Dict, *args, 
     if scope.has_hole_ref:
         return
     scope.load_hole_ref()
+
+def setHighMagOptics(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
+    """Sets the high mag optics."""
+    if content.get('set_apertures', True):
+        scope.set_apertures_for_high_mag(condenser_aperture_size=params.highmag_aperture_size, objective_aperture_size=params.objective_aperture_size)
+    scope.set_high_mag_optics()
+
+def setMediumMagOptics(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
+    """Sets the medium mag optics."""
+    scope.set_apertures_for_medium_mag(condenser_aperture_size=params.highmag_aperture_size, objective_aperture_size=params.objective_aperture_size)
+    scope.set_medium_mag_optics()
+
+def setSquareMagOptics(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
+    """Sets the square mag optics."""
+    scope.set_apertures_for_square_mag()
+    scope.set_square_mag_optics()
 
 def highMag(scope:MicroscopeInterface, params,instance, content:Dict, *args, **kwargs) :
     """Acquires the highmag image. 
@@ -234,7 +260,8 @@ def setFocusPosition(scope:MicroscopeInterface,params,instance, content:Dict, *a
 
 def autoFocusAfterDistance(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
     """Acquires the focus only after a specific distance in microns was traveled. Default: 5 um"""
-    distance = kwargs.pop('distance', 5)
+    logger.debug(f'Running autofocus after distance with params {params} and content {content}')
+    distance = content.get('distance', 5)
     scope.autofocus_after_distance(
         params.target_defocus_min,
         params.target_defocus_max,
@@ -244,8 +271,8 @@ def autoFocusAfterDistance(scope:MicroscopeInterface,params,instance, content:Di
 
 def set_apertures_for_highmag(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs) :
     """Sets the apertures for the highmag image."""
-    scope.set_apertures_for_highmag(
-        highmag_aperture_size=params.highmag_aperture_size,
+    scope.set_apertures_for_high_mag(
+        condenser_aperture_size=params.condenser_aperture_size,
         objective_aperture_size=params.objective_aperture_size
     )
 
@@ -265,7 +292,7 @@ def createHoleRef(scope,params,instance, content:Dict, *args, **kwargs):
 
 def alignToHoleNoTemplate(scope,params,instance, content:Dict, *args, **kwargs):
     """
-    Aligns the hole using Ptolemy instead of a hole reference image. Slower but very precise
+    Aligns the hole using MM-finderinstead of a hole reference image. Slower but very precise
     """
 
     from Smartscope.lib.image.base_image import BaseImage
@@ -275,7 +302,8 @@ def alignToHoleNoTemplate(scope,params,instance, content:Dict, *args, **kwargs):
     while iteration < 2:
         scope.acquire_medium_mag()
         pixel_size = scope.get_image_settings()
-        image, _, _, _, _, pixel_size = scope.buffer_to_numpy()
+        image, _, _, binning, _, pixel_size = scope.buffer_to_numpy() # Rado
+        print(f'Pixel size is {pixel_size:.3f}')
         montage = BaseImage('recentering')
         montage.image = image
         targets = find_targets(montage, ['Medium Mag AI hole finder'], convert_to_stage=False)[0]
@@ -283,11 +311,14 @@ def alignToHoleNoTemplate(scope,params,instance, content:Dict, *args, **kwargs):
         coords_from_center = np.array([[target.x,target.y] for target in targets]) - np.array([montage.shape_x,montage.shape_y])//2
         dist_to_center = np.sqrt(np.sum(np.power(coords_from_center,2),axis=1))
         closest_index = np.argmin(dist_to_center)
+        print(f'Distance to center is {dist_to_center[closest_index] * pixel_size:.3f} nm')
         if dist_to_center[closest_index] * pixel_size < 500: # 500 nm
+            print(f'Hole is within the 500 nm threshold, no need to recenter')
             set_or_update_refined_finder(instance.pk,*scope.report_stage())
             break
         iteration += 1
-        scope.align_to_coord(coords_from_center[closest_index])
+        print(f'Aligning to hole and retrying.')
+        scope.align_to_coord(binning*coords_from_center[closest_index]) # Rado multiply the coordinates by the binning
 
 def findHoleGeometry(scope,params,instance, content:Dict, *args, **kwargs):
     from Smartscope.core.grid.finders import find_targets
@@ -296,6 +327,7 @@ def findHoleGeometry(scope,params,instance, content:Dict, *args, **kwargs):
     from Smartscope.lib.Datatypes.grid_geometry import GridGeometry, GridGeometryLevel
 
     grid = instance.grid_id
+    os.chdir(grid.directory)
     pitch = grid.holeType.pitch
     num_tiles_x, num_tiles_y = scope.set_medium_mag_size_mini_montage(hole_pitch_um=pitch)
     im_file = 'raw/medium_mag_geometry.mrc'
@@ -306,9 +338,8 @@ def findHoleGeometry(scope,params,instance, content:Dict, *args, **kwargs):
 
     microscope_id = grid.session_id.microscope_id
     montage = get_file_and_process(
-        raw=im_file,
+        raw=os.path.join(microscope_id.scope_path, im_file),
         name='medium_mag_geometry',
-        directory=microscope_id.scope_path,
         force_reprocess=True
     )
 
@@ -374,6 +405,10 @@ def setupFrames(scope,params,instance, content:Dict, *args, **kwargs):
         frames_dir.mkdir(parents=True, exist_ok=True)
     scope.setup(params.save_frames,frames_dir=get_serialem_frames_dir(instance),framesName=f'{session.date}_{instance.name}')
 
+
+def setupApertures(scope,params,instance, content:Dict, *args, **kwargs):
+    scope.setup_apertures()
+
 def resetState(scope,params,instance, content:Dict, *args, **kwargs):
     scope.reset_state()
 
@@ -400,14 +435,46 @@ def reregisterMediumMag(scope:MicroscopeInterface,params,instance, content:Dict,
     new_stage_y = t.stage_y
     return(new_stage_x, new_stage_y)
 
+def reregisterMediumMagFiducial(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
+    """[v1, method 'yolo'] Re-registers a square after grid reloading without going back to low mag.
+
+    Images a junk anchor of the square at medium mag and registers the image onto the original
+    square image by matching YOLO junk detections on both images.
+    Returns an (old, new) stage coordinate pair or None.
+    """
+    from Smartscope.core.reregistration.reregister import reregister_square_at_anchor, register_medium_to_square
+    return reregister_square_at_anchor(scope, instance, content, 'reregister_fiducial', register_medium_to_square)
+
+
+def reregisterMediumMagJunkXcorr(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
+    """[v2, method 'junk_xcorr'] Re-registers a square after grid reloading without going back to low mag.
+
+    Images a junk anchor of the square at medium mag and locates the image in the original
+    square image by cross-correlation.
+    Returns an (old, new) stage coordinate pair or None.
+    """
+    from Smartscope.core.reregistration.reregister import reregister_square_at_anchor, register_medium_to_square_xcorr
+    return reregister_square_at_anchor(scope, instance, content, 'reregister_xcorr', register_medium_to_square_xcorr)
+
+
+def delay(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
+    delay = content.get('delay', 1)
+    units = content.get('units', 's')
+    logger.info(f'Delaying for {delay} {units}')
+    scope.delay(delay, units)
+
+
 def reregisterSearchMag(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
-    finder = instance.finders.first()
+    finder = instance.finders.order_by('-created_at').first()
     stage_x = finder.stage_x
     stage_y = finder.stage_y
 
     moveStage(scope,params,instance, content, *args, **kwargs)
     shift = scope.find_square_center_microns()
-    return (stage_x + shift[0], stage_y + shift[1])
+    shift = (stage_x + shift[0], stage_y + shift[1])
+    logger.info(f'Reregistered search mag to {shift[0]:.2f}, {shift[1]:.2f}')
+    scope.zero_image_shift()
+    return shift
 
 def openColumnValve(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
     scope.open_valves()
@@ -431,8 +498,12 @@ def refineEucentricityByFocus(scope:MicroscopeInterface,params,instance, content
     return instance.refresh_from_db()
 
 def eucentricSearchAfterDistance(scope:MicroscopeInterface,params,instance, content:Dict, *args, **kwargs):
-    distance = kwargs.pop('distance', 300)
-    scope.eucentric_height_after_distance(distance_threshold=distance)
+    distance = content.get('distance', 300)
+    method = content.get('method', 'eucentricHeight')
+    if scope.microscope.narrowGapPolepiece:
+        logger.info('Narrow gap polepiece detected, using eucentricity by focus instead of stage tilt.')
+        method = 'eucentricity_by_focus'
+    scope.eucentric_height_after_distance(distance_threshold=distance, method=method)
 
 protocolCommandsFactory = dict(
     setAtlasOptics=setAtlasOptics,
@@ -458,6 +529,9 @@ protocolCommandsFactory = dict(
     alignToHoleRef=alignToHoleRef,
     alignToHoleNoTemplate=alignToHoleNoTemplate,
     loadHoleRef=loadHoleRef,
+    setHighMagOptics=setHighMagOptics,
+    setSquareMagOptics=setSquareMagOptics,
+    setMediumMagOptics=setMediumMagOptics,
     highMag=highMag,
     setFocusPosition=setFocusPosition,
     setAperturesForHighMag=set_apertures_for_highmag,
@@ -482,9 +556,13 @@ protocolCommandsFactory = dict(
     resetState=resetState,
     reregisterMediumMag=reregisterMediumMag,
     reregisterSearchMag=reregisterSearchMag,
+    reregisterMediumMagFiducial=reregisterMediumMagFiducial,
+    reregisterMediumMagJunkXcorr=reregisterMediumMagJunkXcorr,
     openColumnValve=openColumnValve,   
     callOnModeChange=callOnModeChange, 
     setupSerialEM=setupSerialEM,
+    setupApertures=setupApertures,
     refineEucentricityByFocus=refineEucentricityByFocus,
-    eucentricSearchAfterDistance=eucentricSearchAfterDistance
+    eucentricSearchAfterDistance=eucentricSearchAfterDistance,
+    findHoleGeometry=findHoleGeometry,
 )

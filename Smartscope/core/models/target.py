@@ -84,13 +84,19 @@ class Target(BaseModel):
         return self.grid_id.session_id.group
 
     @property
+    def latest_finder(self):
+        """Most recent finder. Iterates finders.all() so prefetch_related('finders') is used
+        instead of issuing a query per target."""
+        return max(self.finders.all(), key=lambda f: f.created_at, default=None)
+
+    @property
     def stage_coords(self) -> np.ndarray:
-        finder = self.finders.first()
+        finder = self.finders.order_by('-created_at').first()
         return np.array([finder.stage_x, finder.stage_y])
     
     @property
     def coords(self) -> np.ndarray:
-        finder = self.finders.first()
+        finder = self.finders.order_by('-created_at').first()
         return np.array([finder.x, finder.y])
 
     def is_excluded(self):
@@ -117,6 +123,6 @@ class Target(BaseModel):
         return True
 
     def is_position_within_stage_limits(self, stage_radius_limit:int = 975, offset_x:float=0, offset_y:float=0) -> bool:
-        return self.finders.first().is_position_within_stage_limits(stage_radius_limit, offset_x, offset_y)
+        return self.finders.order_by('-created_at').first().is_position_within_stage_limits(stage_radius_limit, offset_x, offset_y)
 
 
