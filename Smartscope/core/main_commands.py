@@ -579,3 +579,32 @@ def clear_cache():
     from django.core.cache import cache
     cache.clear()
     print('Cache cleared.')
+
+def nextpyp_request_token(url_base: str, userid: str):
+    """Request a nextPYP app token with every permission the NextPYP preprocessing pipeline needs.
+
+    Example:
+        $ smartscope.py nextpyp_request_token https://nextpyp.example.org netid
+    """
+    from Smartscope.core.pipelines.nextpyp_utils import request_app_token
+    data = request_app_token(url_base, userid)
+    print(f"Requested a '{data.app_name}' app token for {userid} (request ID {data.request_id}) with permissions:")
+    for p in data.permissions:
+        print(f"  - {p.app_permission_id}" + (f": {p.description}" if p.description else ''))
+    print(f"\nApprove the request on {url_base} (app tokens page), then save the token to the file "
+          "set as 'Path to nextPYP token' in the preprocessing settings.")
+
+
+def nextpyp_list_groups(url_base: str, userid: str, path_to_token: str):
+    """List the nextPYP groups (name and ID) visible to a token.
+
+    Example:
+        $ smartscope.py nextpyp_list_groups https://nextpyp.example.org netid /root/nextpyp_token
+    """
+    from nextpyp.client import Client
+    from nextpyp.client.credentials import Credentials
+    with open(path_to_token) as f:
+        token = f.read().strip()
+    client = Client(url_base=url_base, credentials=Credentials(userid=userid, token=token))
+    for g in client.services.sessions.groups():
+        print(f"{g.name}\t{g.id}")

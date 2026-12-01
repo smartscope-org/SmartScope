@@ -1,5 +1,8 @@
 
 <div id="{{id}}" class='{% if row %}row{% endif %} align-items-center m-0 gx-3'>
+    {% for error in form.non_field_errors %}
+    <div class="text-danger small">{{ error }}</div>
+    {% endfor %}
     {% for field in form %}
     {% if not field.field.widget.attrs.hidden %}
     <div class="col-{{ col_width|default:3 }} my-1" data-advanced="{{ field.field.widget.attrs.data_advanced|default:'false' }}">

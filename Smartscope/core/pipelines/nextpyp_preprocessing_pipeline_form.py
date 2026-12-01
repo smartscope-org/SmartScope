@@ -1,4 +1,11 @@
+from pathlib import Path
+
 from django import forms
+from nextpyp.client import Client
+from nextpyp.client.credentials import Credentials
+from nextpyp.client.jsonrpc import HttpError, RpcError
+
+from .nextpyp_utils import resolve_group_id, REQUIRED_APP_PERMISSIONS
 from .nextpyp_preprocessing_cmd_kwargs import NextpypClientConfigure
 
 
@@ -141,3 +148,36 @@ class NextPYPPreprocessingPipelineForm(forms.Form):
             if visible.name in self.CONFIG_FIELD_NAMES:
                 visible.field.widget.attrs['data_advanced'] = 'true'
         
+    def clean(self):
+        """Check the nextPYP group against the server so a bad name is caught on save, not at pipeline start."""
+        cleaned = super().clean()
+        group = (cleaned.get('group_id') or '').strip()
+        url_base = (cleaned.get('url_base') or '').strip()
+        userid = (cleaned.get('nextpyp_userid') or '').strip()
+        token_path = (cleaned.get('path_to_token') or '').strip()
+        if not (group and url_base and userid and token_path):
+            # Every field is optional on this form; without all four there's nothing to check against.
+            return cleaned
+
+        try:
+            token = Path(token_path).read_text().strip()
+        except OSError as e:
+            self.add_error('path_to_token', f"Can't read the nextPYP token file: {e}")
+            return cleaned
+
+        client = Client(url_base=url_base, credentials=Credentials(userid=userid, token=token))
+        try:
+            resolve_group_id(client, group)
+        except ValueError as e:
+            self.add_error('group_id', str(e))
+        except HttpError as e:
+            self.add_error('url_base', f"nextPYP server at {url_base} returned HTTP {e.code} ({e.args[0]}); it may be down.")
+        except RpcError as e:
+            self.add_error(
+                'path_to_token',
+                f"nextPYP refused to list groups ({e.args[0]}). The token may be invalid or missing permissions; "
+                f"it needs: {', '.join(REQUIRED_APP_PERMISSIONS)}."
+            )
+        except Exception as e:
+            self.add_error('url_base', f"Couldn't reach nextPYP at {url_base}: {e}")
+        return cleaned

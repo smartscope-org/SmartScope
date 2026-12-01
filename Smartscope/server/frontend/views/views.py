@@ -634,6 +634,16 @@ class PreprocessingPipeline(TemplateView):
                 return response
             else:
                 logger.info(form.errors.as_json())
+                # Send the form back with its errors. Save normally swaps #formPreprocess (setup page)
+                # or #modalShell (grid modal); both contain #preprocessingPipelineForm, so retarget there
+                # to replace only the pipeline form.
+                response = TemplateResponse(request=request,
+                                            template="smartscopeSetup/preprocessing/preprocessing_pipeline_form.html",
+                                            context=dict(form=form, pipeline=pipeline,
+                                                         description=pipeline_obj.description, grid_id=grid_id))
+                response['HX-Retarget'] = '#preprocessingPipelineForm'
+                response['HX-Reswap'] = 'innerHTML'
+                return response
         except Exception as err:
             logger.exception(err)
 
