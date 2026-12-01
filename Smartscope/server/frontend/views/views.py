@@ -476,6 +476,16 @@ class PreprocessingPipeline(TemplateView):
                 Path(context['grid'].directory,'preprocessing.json').write_text(pipeline_data.json(exclude={'cache_id'}))
                 logger.info('Updated pipeline for existing grid')
                 return self.get_grid_pipeline(request, grid_id=grid_id)
+            # Invalid: send the form back with its errors. The Save button normally targets
+            # #formPreprocess or the whole sidebar, so retarget the swap to the pipeline form itself.
+            logger.debug(f'Pipeline form invalid: {form.errors.as_json()}')
+            response = TemplateResponse(request=request,
+                                        template="smartscopeSetup/preprocessing/preprocessing_pipeline_form.html",
+                                        context=dict(form=form, pipeline=pipeline,
+                                                     description=pipeline_obj.description, grid_id=grid_id))
+            response['HX-Retarget'] = '#preprocessingPipelineForm'
+            response['HX-Reswap'] = 'innerHTML'
+            return response
         except Exception as err:
             logger.exception(err)
 
