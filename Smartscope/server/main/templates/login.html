@@ -21,9 +21,19 @@
                     <h1 class="card-title text-center mb-1 mt-1">SmartScope</h1>
                     <img class="card-img-top" src="{% static 'images/icon512px.png' %}"
                         style="max-height: 256px; max-width: 256px;">
-                    <form method="post">
+                    {% if sso_apps %}
+                        {% for app in sso_apps %}
+                            <a class="btn btn-primary btn-block mb-2"
+                               href="{% url 'openid_connect_login' provider_id=app.provider_id %}?next={{ request.GET.next|default:'/'|urlencode }}">
+                                {{ app.name }}
+                            </a>
+                        {% endfor %}
+                        <p class="text-center text-muted my-3">or sign in with username</p>
+                    {% endif %}
+                    <form method="post" action="{% url 'login' %}">
                         {% csrf_token %}
                         {{ form.as_p }}
+                        <input type="hidden" name="next" value="{{ request.GET.next }}">
                         <button type="submit" class="btn btn-primary btn-block">Login</button>
                     </form>
                     <p class="p-0 m-0"><a href='https://www.niehs.nih.gov/research/atniehs/facilities/mmc/index.cfm'><small

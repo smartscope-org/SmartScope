@@ -49,6 +49,11 @@ if not settings.ALTERNATE_LOGIN:
         path('logout/', LogoutView.as_view(), name='logout')
     ]
 
+if settings.SSO_ENABLED:
+    urlpatterns += [
+        path('accounts/', include('allauth.urls')),
+    ]
+
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 
