@@ -9,6 +9,7 @@ from Smartscope.core.settings.worker import (SMARTSCOPE_CUSTOM_CONFIG,
                                              PROTOCOLS_FACTORY, 
                                              COLLECTION_PARAMETERS)
 from Smartscope.core.preprocessing_pipelines import PREPROCESSING_PIPELINE_FACTORY
+from Smartscope.core.navigation import NAVIGATION_STRATEGIES
 
 
 def read_config_legacy(filename = 'default_collection_params.yaml'):
@@ -268,13 +269,10 @@ class GridCollectionParamsForm(forms.ModelForm):
 
 class PreprocessingPipelineIDForm(forms.Form):
     preprocessing_pipeline = forms.BooleanField(label='Set up preprocessing pipeline ', required=False, help_text='Check it up to set up Preprocess pipeline')
-    preprocessing_pipeline_id = forms.CharField(label='Preprocessing pipeline ID', required=False, 
-                                                help_text='Applied automatically after setting up Preprocess pipeline settings')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['preprocessing_pipeline'].widget = MyCheckBox()
-        self.fields['preprocessing_pipeline_id'].widget.attrs['class'] = 'form-control'
 
 
 class AssingBisGroupsForm(forms.Form):
@@ -317,9 +315,29 @@ class SelectProtocolForm(forms.Form):
 
 class SelectPeprocessingPipilelineForm(forms.Form):
     pipeline = forms.ChoiceField( choices=[('', '----')]+[(key,val.verbose_name) for key,val in PREPROCESSING_PIPELINE_FACTORY.items()], label='Pipeline', help_text='Select from the available preprocessing pipelines.')
-    
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['pipeline'].widget.attrs.update({
             'class': 'form-select',
         })
+
+
+class SelectNavigationStrategyForm(forms.Form):
+    strategy = forms.ChoiceField(choices=[('', '----')]+[(key, getattr(val, 'verbose_name', key)) for key,val in NAVIGATION_STRATEGIES.items()],
+                                 label='Navigation Strategy',
+                                 help_text='Select the algorithm used to decide which hole/square to visit next.')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['strategy'].widget.attrs.update({
+            'class': 'form-select',
+        })
+
+
+class NavigationStrategyIDForm(forms.Form):
+    navigation_strategy = forms.BooleanField(label='Set up navigation strategy ', required=False, help_text='Check it to choose a custom navigation strategy (defaults to Original when unchecked)')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['navigation_strategy'].widget = MyCheckBox()

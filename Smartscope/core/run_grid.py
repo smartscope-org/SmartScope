@@ -2,8 +2,6 @@ import os
 import sys
 import time
 import logging
-import numpy as np
-from scipy.spatial.distance import cdist
 from typing import Union
 from pathlib import Path
 from django.utils import timezone
@@ -21,15 +19,17 @@ from .grid.run_io import get_file_and_process
 from .grid.run_hole import RunHole
 from .interfaces.microscope_interface import MicroscopeInterface
 from .selectors import selector_wrapper
-from .models import SquareModel, AutoloaderGrid, Finder, HoleModel
+from .models import SquareModel, AutoloaderGrid
 from .settings.worker import PROTOCOL_COMMANDS_FACTORY
 from .status import status
 from .protocols import get_or_set_protocol
 from .preprocessing_pipelines import load_preprocessing_pipeline
 from .db_manipulations import update, queue_atlas, add_targets
 from .selection.strategies import TARGET_SELECTION_STRATEGIES
-from .navigation import get_queue, get_target_priority, NAVIGATION_STRATEGIES, TargetPriority
+from .navigation import get_queue, get_target_priority, load_navigation_strategy, NAVIGATION_STRATEGIES, TargetPriority
 from .stats import count_completed
+from .reregistration.reregister import reregister_if_reloaded
+from .utils.ws_channel_layer_msg import broadcast_session_status
 
 logger = logging.getLogger(__name__)
 
@@ -86,27 +86,32 @@ def run_grid(
     protocol = get_or_set_protocol(grid)
     preprocessing = load_preprocessing_pipeline(Path('preprocessing.json'))
     preprocessing.start(grid)
-    check_stop_flag(session_id)
+    check_stop_flag(str(session.directory), session_id)
     atlas = queue_atlas(grid)
 
     # scope
     if not skip_loading:
+        # Set by interfaces that can tell whether loading moved the grid; None (unknown)
+        # keeps the old behaviour of counting every start as a load.
+        scope.cartridge_loaded = None
         runScopeProtocolSteps(
             scope,
             protocol.preImaging.steps,
             params,
             grid
         )
-        update(grid, loading_time=timezone.now())
-    check_stop_flag(session_id)
+        if scope.cartridge_loaded is not False:
+            grid = update(grid, loading_time=timezone.now())
+        else:
+            logger.info('Grid was already loaded, keeping its loading time')
+    check_stop_flag(str(session.directory), session_id)
 
-    needs_reregistations = grid.unloading_time is not None and grid.loading_time > grid.unloading_time
-    if needs_reregistations:
-        logger.info('Re-registering grid after re-loading')
-        reregister_grid(scope, grid, protocol, method=os.getenv('REREGISTRATION_METHOD', 'search_mag'))
+    reregister_if_reloaded(scope, grid, protocol, method=os.getenv('REREGISTRATION_METHOD', 'search_mag'))
 
     SELECTION_STRATEGY = TARGET_SELECTION_STRATEGIES['original']
-    NAVIGATION_STRATEGY = NAVIGATION_STRATEGIES['original']
+    navigation_strategy_name = load_navigation_strategy(Path('navigation.json'))
+    NAVIGATION_STRATEGY = NAVIGATION_STRATEGIES.get(navigation_strategy_name, NAVIGATION_STRATEGIES['original'])
+    broadcast_session_status(session_id, "running", 'update', timezone.now(), f'GR:S:{grid.name}')
     # run acquisition
     if atlas.status == status.QUEUED or atlas.status == status.STARTED:
         atlas = update(atlas, status=status.STARTED)
@@ -210,7 +215,7 @@ def run_grid(
     running = True
     is_done = False
     while running:
-        check_stop_flag(session_id)
+        check_stop_flag(str(session.directory), session_id)
         grid = update(grid, refresh_from_db=True, last_update=None)
         params = grid.params_id
         if params.max_exposures_for_grid > 0 and count_completed(grid) >= params.max_exposures_for_grid:
@@ -290,17 +295,17 @@ def run_grid(
             process_square_image_task.delay(square.square_id, str(square.working_dir), grid.grid_id, microscope.microscope_id)
             square = update(square, status=status.QUEUED_FOR_PROCESSING)
         elif is_done:
-            microscope_id = microscope.pk
-            tmp_file = os.path.join(settings.TEMPDIR, f'.pause_{microscope_id}')
+            tmp_file = os.path.join(str(session.directory), '.pause')
             if os.path.isfile(tmp_file) or scope.microscope.loaderSize == 1:
-                paused = os.path.join(settings.TEMPDIR, f'paused_{microscope_id}')
+                paused = os.path.join(str(session.directory), '.pause_state')
                 open(paused, 'w').close()
                 update(grid, status=GridStatus.PAUSED)
+                broadcast_session_status(session_id, 'signal_send', 'pause', timezone.now())
                 logger.info('SerialEM is paused')
                 while os.path.isfile(paused):
                     sys.stdout.flush()
                     time.sleep(3)
-                next_file = os.path.join(settings.TEMPDIR, f'next_{microscope_id}')
+                next_file = os.path.join(str(session.directory), f'.next')
                 if os.path.isfile(next_file):
                     os.remove(next_file)
                     running = False
@@ -320,8 +325,10 @@ def run_grid(
     else:
         update(grid, status=GridStatus.COMPLETED)
         logger.info('Grid finished')
-        scope.unload_grid()
-        update(grid, unloading_time=timezone.now())
+        scope.unload_grid()  # Rado - for testing, do not unload the grid after finishing it
+        grid_term_time = timezone.now()
+        update(grid, unloading_time=grid_term_time)
+        broadcast_session_status(session_id, "running", 'update', grid_term_time, f'GR:E:{grid.name}')
         return 'finished'
 
 # class TargetPriority(Enum):
@@ -350,22 +357,20 @@ def run_grid(
 #         order_by('square_id__completion_time', 'number').first()
 #     return square, hole#[h for h in holes if not h.bisgroup_acquired]
 
-def get_stop_file(session_id: str, default=None) -> Union[Path,None]:
-    stop_file = Path(settings.TEMPDIR, f'{session_id}.stop')
-    if stop_file.exists():
-        logger.debug(f'Stop file {stop_file} found.')
-        return stop_file
-    return default
 
-def clear_stop_file(session_id: str) -> bool:
-    stop_file = get_stop_file(session_id)
-    if stop_file is None:
+def clear_stop_file(session_path: str) -> bool:
+    stop_file = Path(session_path, '.stop')
+    if not stop_file.exists():
         return False
-    stop_file.unlink()
-    return True
+    else:
+        logger.debug(f'Stop file {stop_file} found.')
+        stop_file.unlink()
+        return True
 
-def check_stop_flag(session_id: str):
-    if clear_stop_file(session_id):
+
+def check_stop_flag(session_path: str, session_id: str):
+    if clear_stop_file(session_path):
+        broadcast_session_status(session_id, 'killed', 'update', timezone.now())
         raise KeyboardInterrupt()
 
 
@@ -395,132 +400,3 @@ def runScopeProtocolSteps(
         if output is not None:
             instance = output
     return output
-
-def _reregister_pairs_search_mag(scope, grid, squares):
-    old_positions, new_positions = [], []
-    for square in squares:
-        new_pos = PROTOCOL_COMMANDS_FACTORY['reregisterSearchMag'](scope, grid.params_id, square, {})
-        if new_pos is not None:
-            new_positions.append(new_pos)
-            old_positions.append(square.stage_coords)
-    return old_positions, new_positions
-
-
-def _reregister_pairs_medium_mag(scope, grid, squares, command:str, content:dict):
-    """Runs a medium mag re-registration command (reregisterMediumMagFiducial or
-    reregisterMediumMagJunkXcorr) on squares in order until content['n_anchors'] (default 3)
-    reliable pairs are collected. Squares without anchors or with unreliable matches are skipped."""
-    old_positions, new_positions = [], []
-    n_anchors = content.get('n_anchors', 3)
-    for square in squares:
-        if len(old_positions) >= n_anchors:
-            break
-        try:
-            pair = PROTOCOL_COMMANDS_FACTORY[command](scope, grid.params_id, square, content)
-        except Exception as err:
-            logger.exception(f'{command} re-registration failed on {square}: {err}')
-            continue
-        if pair is not None:
-            old_positions.append(pair[0])
-            new_positions.append(pair[1])
-    scope.zero_image_shift()
-    return old_positions, new_positions
-
-
-def reregister_grid(scope, grid, protocol, rotation:bool=True, method:str='search_mag', content:Union[dict,None]=None):
-    """Re-registers all targets of a grid after reloading.
-
-    method:
-        'search_mag': re-centers selected squares at Search mag (low mag).
-        'yolo' and 'junk_xcorr': find a junk anchor on each square image, acquire a medium mag
-                image at its pre-reload stage position and locate it in the square image,
-                'yolo' by matching YOLO junk detections on both images (v1) and 'junk_xcorr' by
-                hole-suppressed cross-correlation (v2). Squares are tried in order (the 3 most
-                spread out first) until content['n_anchors'] (default 3) pairs are found.
-        'yolo' and 'junk_xcorr' fall back to 'search_mag' if fewer than 2 reliable pairs are obtained.
-    """
-    from itertools import combinations
-    from Smartscope.lib.mesh_operations import calculate_transformation_matrix, apply_transform
-    import matplotlib.pyplot as plt
-    logger.info('Re-registering grid')
-    completed_squares = list(grid.squaremodel_set.filter(status=status.COMPLETED))
-    if len(completed_squares) < 2:
-        logger.info('Not enough completed squares to re-register grid')
-        return
-    coords = []
-    for square in completed_squares:
-        finder = square.finders.first()
-        coords.append((finder.stage_x, finder.stage_y))
-
-    coords_np = np.asarray(coords, dtype=float)
-    D = cdist(coords_np, coords_np, metric='euclidean')
-
-    if len(completed_squares) >= 3:
-        best = max(
-            combinations(range(len(completed_squares)), 3),
-            key=lambda idx: D[idx[0], idx[1]] + D[idx[0], idx[2]] + D[idx[1], idx[2]]
-        )
-        selected = [completed_squares[k] for k in best]
-        logger.info(f'Using 3 squares for re-registration: {selected}')
-    else:
-        selected = completed_squares
-
-
-    content = content or {}
-    old_positions, new_positions = [], []
-    medium_mag_methods = {
-        'yolo': ('reregisterMediumMagFiducial', 'square junk anchors and YOLO keypoint matching'),
-        'junk_xcorr': ('reregisterMediumMagJunkXcorr', 'square junk anchors and medium mag cross-correlation'),
-    }
-    if method in medium_mag_methods:
-        command, description = medium_mag_methods[method]
-        logger.info(f'Re-registering using {description}')
-        ordered = selected + [sq for sq in completed_squares if sq not in selected]
-        old_positions, new_positions = _reregister_pairs_medium_mag(scope, grid, ordered, command, content)
-        if len(old_positions) < 2:
-            logger.warning(f'{method} re-registration produced {len(old_positions)} reliable pair(s), falling back to search mag re-registration.')
-            method = 'search_mag'
-    elif method != 'search_mag':
-        logger.warning(f'Unknown re-registration method {method}, using search_mag.')
-        method = 'search_mag'
-    if method == 'search_mag':
-        old_positions, new_positions = _reregister_pairs_search_mag(scope, grid, selected)
-
-    if len(old_positions) == 0:
-        logger.warning('Cannot re-register grid: no valid positions returned from re-imaging squares')
-        return
-
-    calculated_matrix = calculate_transformation_matrix(old_positions, new_positions, rotation=rotation)
-    fig = plt.figure(figsize=(8, 8))
-    ax = fig.add_subplot(111)
-    ax.scatter(*zip(*old_positions), color='blue', label='Old Points')
-    ax.scatter(*zip(*new_positions), color='red', label='New Points')
-    transformed_points=  apply_transform(calculated_matrix, old_positions)
-    ax.scatter(*zip(*transformed_points), color='green', label='Transformed Points', marker='x')
-    ax.legend()
-    fig.savefig(Path(grid.directory, 'reregistration_plot.png'))
-    logger.info(f'Re-registration transformation matrix:\n{calculated_matrix}')
-    squares = list(SquareModel.display.filter(grid_id=grid))
-    holes = list(HoleModel.display.filter(grid_id=grid))
-    targets_to_update = squares + holes
-
-    finders_to_create = []
-    for target in targets_to_update:
-        existing_finder = target.finders.order_by('-created_at').first()
-        old_pos = np.array([existing_finder.stage_x, existing_finder.stage_y])
-        new_pos = apply_transform(calculated_matrix, old_pos)
-        finders_to_create.append(
-            Finder(
-                content_object=target,
-                method_name='Registration',
-                x=existing_finder.x,
-                y=existing_finder.y,
-                stage_x=float(new_pos[0]),
-                stage_y=float(new_pos[1]),
-                stage_z=existing_finder.stage_z,
-            )
-        )
-
-    with transaction.atomic():
-        Finder.objects.bulk_create(finders_to_create)
-        logger.info(f'Created {len(finders_to_create)} new finder entries for re-registered targets')

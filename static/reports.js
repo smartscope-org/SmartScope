@@ -25,6 +25,7 @@ function svgUpdate(svgToUpdate) {
 }
 
 function setSVGcss(item, el) {
+    if (!el) return;
     if (el.classList.contains('clicked')) {
         el.classList.remove(...el.classList);
         el.classList.add('clicked')
@@ -516,6 +517,11 @@ document.addEventListener("pipelineSelected", (e) => {
     if (label) document.getElementById("gridPreprocessingLabel").textContent = label;
 });
 
+document.addEventListener("navigationStrategySelected", (e) => {
+    const label = e.detail?.label;
+    if (label) document.getElementById("gridNavigationLabel").textContent = label;
+});
+
 document.addEventListener("protocolSelected", (e) => {
     const label = e.detail?.label;
     if (label) document.getElementById("gridProtocolLabel").textContent = label;
@@ -729,7 +735,8 @@ async function deleteHoles(square_id) {
     await loadSquare(currentState.square, false)
 }
 
-function populateReportHead() {
+function populateReportHead(fullmeta) {
+    if (!fullmeta || !fullmeta.status) return;
     var date = new Date(fullmeta.last_update)
     $('#gridLastUpdate').html(date.toLocaleString('en-CA', { 'localeMatcher': 'lookup', 'hour12': false }))
     $('#gridStatus').html(`${fullmeta.status}`)
@@ -776,11 +783,12 @@ async function reportMain() {
     zoomedContentCln = document.getElementById('zoomedContent').cloneNode(true)
     if (mmHolePlaceholder === null) mmHolePlaceholder = $('#mmHole').html()
     fullmeta = await loadMeta()
-    populateReportHead()
+    populateReportHead(fullmeta)
     // renderCounts()
     if (fullmeta.status != null) {
-        console.log(fullmeta.atlas[Object.keys(fullmeta.atlas)[0]].status)
-        if (fullmeta.atlas[Object.keys(fullmeta.atlas)[0]].status == 'completed') {
+        const firstAtlas = Object.values(fullmeta.atlas ?? {})[0];     // undefined if no atlas entries yet
+        console.log(firstAtlas?.status)
+        if (firstAtlas?.status == 'completed') {
             await loadAtlas(metaonly = false, display_type = currentState['atlasDisplayType'] || null, method = currentState['atlasMethod'] || null);
             if (![null, undefined].includes(currentState.square)) {
                 await loadSquare(currentState.square, metaonly = false, display_type = currentState['squareDisplayType'] || null, method = currentState['squareMethod'] || null)
@@ -1147,7 +1155,7 @@ function updateData(data) {
             console.log('UPDATING!!')
             let svgToUpdate = { ...data.fullmeta.squares, ...data.fullmeta.holes }
             svgUpdate(svgToUpdate)
-            populateReportHead()
+            populateReportHead(data.fullmeta)
             return
         } else if (data.fullmeta.atlas[Object.keys(data.fullmeta.atlas)[0]].status == 'completed') {
             reportMain()

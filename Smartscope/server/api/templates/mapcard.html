@@ -47,7 +47,7 @@
                         hx-trigger="mousedown" class="nav-link"
                         hx-on--before-request="createHTMXloadingMessage(event, 'Loading selector viewer')"
                         hx-on--after-request="processHTMXloadingMessage(event)"
-                        hx-target="#main" 
+                        hx-target="closest .report-pane" 
                         hx-swap="beforeend"
                         data-bs-toggle="tooltip" data-bs-placement="top" title="Annotate data for training"><i
                             class="bi bi-bucket"></i></a>
