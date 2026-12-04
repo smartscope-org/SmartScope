@@ -65,7 +65,13 @@ class Montage(BaseImage):
         coord_field = 'AlignedPieceCoords' if 'AlignedPieceCoords' in self.metadata.columns else 'PieceCoordinates'
 
         origin_mask = self.metadata.PieceCoordinates.apply(lambda c: c[0] == 0 and c[1] == 0)
-        origin_coord = np.array(self.metadata.loc[origin_mask, coord_field].iloc[0][0:-1])
+        if origin_mask.any():
+            origin_coord = np.array(self.metadata.loc[origin_mask, coord_field].iloc[0][0:-1])
+        else:
+            piece_coords = np.array([c[0:-1] for c in self.metadata.PieceCoordinates])
+            target_coords = np.array([c[0:-1] for c in self.metadata[coord_field]])
+            ref_idx = np.argmin(np.sum(piece_coords ** 2, axis=1))
+            origin_coord = target_coords[ref_idx] - piece_coords[ref_idx]
 
         normalized_coords = self.metadata[coord_field].apply(lambda c: np.array(c[0:-1]) - origin_coord)
         piece_ends = normalized_coords.apply(lambda c: c + np.array([self.header.mx, self.header.my]))
@@ -88,5 +94,3 @@ class Montage(BaseImage):
         self._image = montage
 
         save_mrc(self.image_path, self._image, self.pixel_size, [pad_offset[1], pad_offset[0]])
-
-
