@@ -35,7 +35,11 @@ ALTERNATE_LOGIN = eval(os.getenv('ALTERNATE_LOGIN', 'False'))
 ALTERNATE_LOGIN_URL = os.getenv('ALTERNATE_LOGIN_URL', '')
 
 ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS','localhost').split(',')
-CSRF_TRUSTED_ORIGINS = [f'https://*.{host}' for host in ALLOWED_HOSTS]
+USE_SSL = os.getenv("USE_SSL", "false").lower() == "true"
+if USE_SSL:
+    CSRF_TRUSTED_ORIGINS = [f'https://*.{host}' for host in ALLOWED_HOSTS]
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 APP = os.getenv('APP')
 # Application definition
@@ -88,6 +92,11 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.common.CommonMiddleware',
     'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+]
+
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',               # keeps normal admin/password login working
 ]
 
 ROOT_URLCONF = 'Smartscope.server.main.urls'
@@ -200,6 +209,30 @@ REST_FRAMEWORK = {
     ],
 }
 
+SSO_ENABLED = os.getenv("SSO_ENABLED", "false").lower() == "true"
+if SSO_ENABLED:
+    SOCIALACCOUNT_STORE_TOKENS=False
+    INSTALLED_APPS += ["django.contrib.sites",
+                       "allauth", 
+                       "allauth.account", 
+                       "allauth.socialaccount",
+                       "allauth.socialaccount.providers.openid_connect",
+                       "allauth.socialaccount.providers.microsoft"
+                       ]
+    
+    SITE_ID = 1   # required by django.contrib.sites
+    MIDDLEWARE += ["allauth.account.middleware.AccountMiddleware"]
+    AUTHENTICATION_BACKENDS += ["allauth.account.auth_backends.AuthenticationBackend"]
+    SOCIALACCOUNT_ADAPTER = "Smartscope.server.main.adapters.SSOAdapter"
+    ACCOUNT_ADAPTER = "Smartscope.server.main.adapters.NoSignupAccountAdapter"
+    SOCIALACCOUNT_LOGIN_ON_GET = True   # skip allauth's intermediate confirmation page, go straight to Azure
+    SOCIALACCOUNT_AUTO_SIGNUP = True
+    SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
+    SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
+    TEMPLATES[0]["OPTIONS"]["context_processors"].append("Smartscope.server.frontend.context_processors.sso")
+
+ACCOUNT_LOGIN_METHODS = {"username"}          # log in with email, not a separate username
+ACCOUNT_EMAIL_VERIFICATION = "none"    # local accounts need real verification —
 
 # Enable finders. List of tuples, where first value is the name and the is the method import path relative to Smartscope.Finders. Third value is the optional keyword arguments that can be supplemented to the function.
 # https://docs.djangoproject.com/en/3.0/topics/i18n/

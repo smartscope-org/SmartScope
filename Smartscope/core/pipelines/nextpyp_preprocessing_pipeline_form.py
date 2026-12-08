@@ -1,7 +1,24 @@
+from pathlib import Path
 
 from django import forms
+from nextpyp.client import Client
+from nextpyp.client.credentials import Credentials
+from nextpyp.client.jsonrpc import HttpError, RpcError
+
+from .nextpyp_utils import resolve_group_id, REQUIRED_APP_PERMISSIONS
+from .nextpyp_preprocessing_cmd_kwargs import NextpypClientConfigure
+
+
+class MyCheckBox(forms.CheckboxInput):
+    template_name = 'general/mycheckbox.html'
+
 
 class NextPYPPreprocessingPipelineForm(forms.Form):
+    # Names of fields that originate from NextpypClientConfigure.
+    # Derived from the Pydantic model itself so the two stay in sync.
+    CONFIG_FIELD_NAMES = set(NextpypClientConfigure.model_fields.keys())
+
+
     frames_directory = forms.CharField(
         label="Frames Directory",
         help_text="Path (from nextPYP perspective) to the frame data"
@@ -21,7 +38,8 @@ class NextPYPPreprocessingPipelineForm(forms.Form):
 
     path_to_token = forms.CharField(
         label="Path to nextPYP token",
-        help_text="Path to the nextPYP token file inside the container, e.g. /root/.nextpyp_token"
+        help_text="Path to the nextPYP token file inside the container, e.g. /root/.nextpyp_token. "
+                  "To get a token, run: smartscope.py nextpyp_request_token <nextPYP URL> <nextPYP user ID>"
     )
 
     url_base = forms.CharField(
@@ -30,8 +48,14 @@ class NextPYPPreprocessingPipelineForm(forms.Form):
     )
 
     group_id = forms.CharField(
-        label="nextPYP Group ID",
-        help_text="ID of the nextPYP group to create sessions under"
+        label="nextPYP Group",
+        help_text="Name of the nextPYP group to create sessions under, as shown on the nextPYP website (the group ID also works)"
+    )
+
+    scp_copy = forms.BooleanField(
+        label="Use SSH for ouput transfer",
+        widget=MyCheckBox,
+        help_text="Use SCP file tranfer if checked and local copy otherwise"
     )
 
     remote_user = forms.CharField(
@@ -43,6 +67,11 @@ class NextPYPPreprocessingPipelineForm(forms.Form):
         label="Remote SSH Hostname",
         help_text="Hostname of the HPC cluster for SCP file transfer"
     )
+
+    remote_key = forms.CharField(
+            label="Remote SSH Key",
+            help_text="SSH key for SCP file transfer"
+        )
 
     # gain_reference = forms.CharField(
     #     label="Gain Reference Path",
@@ -110,5 +139,45 @@ class NextPYPPreprocessingPipelineForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for visible in self.visible_fields():
-            visible.field.widget.attrs['class'] = 'form-control'
+            if isinstance(visible.field.widget, MyCheckBox):
+                visible.field.widget.attrs['class'] = 'form-check-input'
+            else:
+                visible.field.widget.attrs['class'] = 'form-control'
             visible.field.required = False
+
+            if visible.name in self.CONFIG_FIELD_NAMES:
+                visible.field.widget.attrs['data_advanced'] = 'true'
+        
+    def clean(self):
+        """Check the nextPYP group against the server so a bad name is caught on save, not at pipeline start."""
+        cleaned = super().clean()
+        group = (cleaned.get('group_id') or '').strip()
+        url_base = (cleaned.get('url_base') or '').strip()
+        userid = (cleaned.get('nextpyp_userid') or '').strip()
+        token_path = (cleaned.get('path_to_token') or '').strip()
+        if not (group and url_base and userid and token_path):
+            # Every field is optional on this form; without all four there's nothing to check against.
+            return cleaned
+
+        try:
+            token = Path(token_path).read_text().strip()
+        except OSError as e:
+            self.add_error('path_to_token', f"Can't read the nextPYP token file: {e}")
+            return cleaned
+
+        client = Client(url_base=url_base, credentials=Credentials(userid=userid, token=token))
+        try:
+            resolve_group_id(client, group)
+        except ValueError as e:
+            self.add_error('group_id', str(e))
+        except HttpError as e:
+            self.add_error('url_base', f"nextPYP server at {url_base} returned HTTP {e.code} ({e.args[0]}); it may be down.")
+        except RpcError as e:
+            self.add_error(
+                'path_to_token',
+                f"nextPYP refused to list groups ({e.args[0]}). The token may be invalid or missing permissions; "
+                f"it needs: {', '.join(REQUIRED_APP_PERMISSIONS)}."
+            )
+        except Exception as e:
+            self.add_error('url_base', f"Couldn't reach nextPYP at {url_base}: {e}")
+        return cleaned

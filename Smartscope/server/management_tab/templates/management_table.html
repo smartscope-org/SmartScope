@@ -65,7 +65,7 @@
     function sessionLinkRenderer(params) {
         if (!params.value) return "";
         var data = params.data;
-        var url = `/smartscope/browse/?group=${data.group_id}&session_id=${data.session_id}&grid_id=${data.grid_id}`;
+        var url = `/smartscope/browse/?group=${data.group_id}&session_id=${data.session_id}&`;
         return `<a href="${url}" target="_blank">${params.value}</a>`;
     }
 
@@ -87,7 +87,7 @@
             var deleteBtn = document.createElement("button");
             deleteBtn.className = "btn btn-link row-action-btn row-action-btn-danger";
             deleteBtn.title = "Delete session";
-            downloadBtn.setAttribute("data-bs-toggle", "tooltip");
+            deleteBtn.setAttribute("data-bs-toggle", "tooltip");
             deleteBtn.innerHTML = '<i class="bi bi-trash"></i>';
             deleteBtn.addEventListener("click", () => openDeleteModal(params.data));
             container.appendChild(deleteBtn);
@@ -100,59 +100,9 @@
         return container;
     }
 
-    function getCsrfToken() {
-        var name = "csrftoken";
-        var cookies = document.cookie.split(";");
-        for (var c of cookies) {
-            c = c.trim();
-            if (c.startsWith(name + "=")) {
-                return decodeURIComponent(c.substring(name.length + 1));
-            }
-        }
-        return "";
-    }
+    // downloadSession functionality was moved to base.js
 
-    // Throws on 401/403 after redirecting to login; otherwise returns the response.
-    async function checkAuth(response) {
-        if (response.status === 401 || response.status === 403) {
-            window.location.href = `${window.LOGIN_URL}?next=${encodeURIComponent(window.location.pathname)}`;
-            throw new Error("unauthorized");
-        }
-        return response;
-    }
-
-    function extractFilename(response, fallback) {
-        var header = response.headers.get("Content-Disposition") || "";
-        var match = header.match(/filename="?([^"]+)"?/);
-        return match ? match[1] : fallback;
-    }
-
-    async function downloadSession(rowData) {
-        try {
-            var response = await fetch(`/sessions_history/sessions/${rowData.session_id}/export/`);
-            await checkAuth(response);
-            if (!response.ok) {
-                var errBody = await response.json().catch(() => null);
-                throw new Error(errBody && errBody.detail ? errBody.detail : "Export failed");
-            }
-
-            var blob = await response.blob();
-            var objectUrl = window.URL.createObjectURL(blob);
-            var link = document.createElement("a");
-            link.href = objectUrl;
-            link.download = extractFilename(response, `${rowData.session_label || rowData.session_id}.zip`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.URL.revokeObjectURL(objectUrl);
-        } catch (err) {
-            if (err.message !== "unauthorized") {
-                alert(err.message || "Could not download this session. Please try again.");
-            }
-        }
-    }
-
-    var pendingDeleteRow = null;
+    var pendingDeleteRows = null;
     var deleteModalEl = document.getElementById("deleteConfirmModal");
     var deleteModal = new bootstrap.Modal(deleteModalEl);
 
@@ -174,6 +124,10 @@
             headers: { "X-CSRFToken": getCsrfToken() },
         });
         await checkAuth(response);
+        let data = null;
+        if (response.ok) {
+            try { data = await response.json(); } catch (_) {}
+        }
         return { rowData: rowData, ok: response.ok };
     }
 
@@ -381,5 +335,6 @@
         background-color: rgba(176, 42, 55, 0.15);
         color: #97133b;
     }
+    #deleteConfirmModal .modal-footer { border-top: 0; }
 </style>
 {% endblock script %}

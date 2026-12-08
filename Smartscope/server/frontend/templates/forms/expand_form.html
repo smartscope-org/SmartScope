@@ -1,13 +1,18 @@
 {% extends "forms/formFieldsBase.html" %}
 
 {% block extra_block %}
-<div class="collapse w-100 mt-2" id="extraFormCollapse_{{id}}">
+<div class="collapse w-100 mt-2{% if extra %} show{% endif %}" id="extraFormCollapse_{{id}}">
     <hr class="mx-3 my-2">
     <div id="extraFormContainer_{{id}}">
+        {% if extra %}
+        {# Server-rendered subform (e.g. re-display after a failed submit), so no auto-GET below. #}
+        {% include extra.template with id='' form=extra.form pipeline_form=extra.pipeline_form pipeline=extra.pipeline strategy=extra.strategy description=extra.description %}
+        {% else %}
         <div class="htmx-indicator d-flex align-items-center gap-2 text-secondary">
             <span class="spinner-border spinner-border-sm" role="status"></span>
             Loading...
         </div>
+        {% endif %}
     </div>
 </div>
 <script>
@@ -26,16 +31,18 @@
                 });
             } else {
                 collapse.hide();
+                // Removing the subform also takes its required inputs out of the outer form's validation.
                 document.getElementById('extraFormContainer_{{id}}').innerHTML = '';
-                document.getElementById('id_{{ trigger }}_id').value = '';
             }
         }
 
         if (triggerEl) {
+            {% if not extra %}
             if (triggerEl.checked) {
                 // already checked on load — fire immediately with values
                 handleChange.call(triggerEl);
             }
+            {% endif %}
             // always listen for user input
             triggerEl.addEventListener('change', handleChange);
         }

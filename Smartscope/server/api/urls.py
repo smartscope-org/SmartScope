@@ -32,6 +32,7 @@ urlpatterns = [
     path('updatetargets/', UpdateTargetsView.as_view()),
     path('addtargets/', AddTargets.as_view()),
     path('sidepanel/', SidePanel.as_view()),
+    path('sessionrun/', SessionRun.as_view()),
     path('report/', ReportPanel.as_view()),
     path('plugins/', PluginView.as_view()),
     path('protocols/', ProtocolView.as_view()),

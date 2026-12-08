@@ -213,9 +213,6 @@ class NoLabelsCollectionTargetSelectionStrategy(TargetSelectionStrategy):
     name: str = 'No Labels Collection'
     ordered_priority_in_selection: bool = True
 
-
-
-
     def select(self, item:Target, **kwargs):
         pass
 
