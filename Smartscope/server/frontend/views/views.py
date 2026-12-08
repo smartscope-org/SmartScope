@@ -741,7 +741,7 @@ class CollectionStatsView(TemplateView):
             all_data,
             1000,
             'Ice thickness distribution',
-            'Esstimated ice thickness (nm)'
+            'Estimated ice thickness (nm)'
         )
         return graph
 
