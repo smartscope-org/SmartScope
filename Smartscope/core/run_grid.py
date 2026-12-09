@@ -82,6 +82,11 @@ def run_grid(
             logger.error('\n\n\tMultishot enabled but not configured.\n\tPlease configure multishot per hole in the Collection Parameters or disable it.\n\n')
             update(grid, status=GridStatus.ERROR)
             raise KeyboardInterrupt()
+        multishot_tilt = multishot.params.stage_tilt_angle if multishot.params is not None else 0
+        if abs(abs(multishot_tilt) - abs(params.tilt_angle)) > 1:
+            logger.warning(f'\n\n\tMultishot pattern was calculated for a stage tilt of {multishot_tilt} degrees '
+                           f'but the collection tilt angle is {params.tilt_angle} degrees.\n\tShots may fall outside the holes. '
+                           'Consider recalculating the multishot pattern.\n\n')
 
     protocol = get_or_set_protocol(grid)
     preprocessing = load_preprocessing_pipeline(Path('preprocessing.json'))

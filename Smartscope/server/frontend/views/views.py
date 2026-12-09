@@ -12,6 +12,7 @@ import plotly.graph_objs as go
 from django.shortcuts import render
 from django.contrib.auth import logout, authenticate, login
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.decorators import login_required
 from django.conf import settings
 from django.core.cache import cache
 from django.http import JsonResponse, HttpResponse
@@ -36,6 +37,7 @@ from Smartscope.core.preprocessing_pipelines import PREPROCESSING_PIPELINE_FACTO
 from Smartscope.core.pipelines import PreprocessingPipelineCmd
 from Smartscope.core.navigation import NAVIGATION_STRATEGIES, load_navigation_strategy
 from Smartscope.server.service.collection_params import update_collection_params, update_grid
+from Smartscope.server.service.multishot_presets import previous_session_params
 from Smartscope.core.settings.worker import COLLECTION_PARAMETERS, DEFAULT_PREPROCESSING_PIPELINE, NEXTPYP_PREPROCESSING_PIPELINE
 from Smartscope.lib.Datatypes.base_collection_params import Property
 
@@ -351,6 +353,28 @@ class EvaluateMicrographs(LoginRequiredMixin, TemplateView):
         context = self.get_context_data(**kwargs)
         return render(request, self.template_name, context)
 
+@login_required(login_url='/login')
+def multishotPreviousSessions(request):
+    """List distinct multishot parameters from recent sessions on the same detector (HTMX partial)."""
+    template = 'smartscopeSetup/multishot/previous_sessions.html'
+    detector_id = request.GET.get('detector_id') or None
+    grid_id = request.GET.get('grid_id') or None
+    if detector_id is None and grid_id is not None:
+        grid = AutoloaderGrid.objects.filter(grid_id=grid_id).select_related('session_id').first()
+        if grid is not None and grid.session_id is not None:
+            detector_id = grid.session_id.detector_id_id
+    if detector_id is None:
+        return HttpResponse('<div class="text-secondary small">Select a detector first.</div>')
+    try:
+        rows = previous_session_params(detector_id)
+    except Exception as err:
+        logger.exception(err)
+        return HttpResponse('<div class="text-danger small">Could not read previous sessions.</div>')
+    for row in rows:
+        row['params_json'] = json.dumps(row['params'])
+    return render(request, template, {'rows': rows})
+
+
 class MultiShotView(TemplateView):
     template_name = 'smartscopeSetup/multishot/multishot.html'
     results_template = 'smartscopeSetup/multishot/multishot_results.html'
@@ -361,11 +385,13 @@ class MultiShotView(TemplateView):
         context = super().get_context_data(**kwargs)
         context['form'] = SetMultiShotForm(initial=initials)
         context['current'] = None
+        context['grid_id'] = grid_id
         if grid_id is not None:
             grid = AutoloaderGrid.objects.get(grid_id=grid_id)
             mutlishot_file = Path(grid.directory,'multishot.json')
             multishot = RunHole.load_multishot_from_file(mutlishot_file)
             if multishot:
+                multishot.set_display()  # The plot is not saved in multishot.json, redraw it from the saved form data
                 context['current'] = multishot
                 context['form'] = SetMultiShotForm(initial=multishot.params.model_dump())
                 logger.debug(f'MultiShotViewGrid with {grid_id}')
@@ -386,22 +412,22 @@ class MultiShotView(TemplateView):
 
             if form.is_valid(): 
                 logger.debug(form.cleaned_data)
-                data=form.cleaned_data
-                min_shots = data.pop('min_number_of_shots')
-                max_shots = data.pop('max_number_of_shots')
-                max_efficiency = data.pop('max_efficiency') / 100
-                params = RecordParams(**data)
+                params = RecordParams(**form.cleaned_data)
+                max_efficiency = params.max_efficiency / 100
                 results = []
-                for n_shots in range(min_shots,max_shots+1):
+                for n_shots in range(params.min_number_of_shots,params.max_number_of_shots+1):
                     shot = set_shots_per_hole(number_of_shots=n_shots,
                                                 hole_size=params.hole_size,
                                                 beam_size=params.beam_size_um,
                                                 image_size=params.detector_size_um,
-                                                min_efficiency=max_efficiency)
+                                                min_efficiency=max_efficiency,
+                                                tilt_angle=params.stage_tilt_angle,
+                                                beam_shape=params.beam_shape,
+                                                rotation_angle=params.rotation_angle)
                     if shot is None:
                         continue
                     shot.set_display(params)
-                    cache.set(shot.cache_id,shot.json(exclude={'cache_id'}),timeout=30*60)
+                    cache.set(shot.cache_id,shot.model_dump_json(exclude={'cache_id'}),timeout=30*60)
                     results.append(shot) 
                 logger.debug(results)
                 context={'results':results} 

@@ -11,11 +11,18 @@
                 hx-target="#multishotResults" hx-swap="innerHTML">
                     Show options
                 </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-2"
+                hx-get="{% url 'multishotPreviousSessions' %}" hx-target="#multishotPrevious" hx-swap="innerHTML"
+                hx-include="#id_detector_id" hx-vals='{"grid_id": "{{ grid_id|default_if_none:'' }}"}'
+                title="List recent sessions on the same detector and fill the form from their metadata">
+                    Fetch from previous session
+                </button>
                 <div id="spinner" class="my-indicator spinner-border text-primary" role="status">
                     <span class="sr-only"></span>
                 </div>
             </div>
         </form>
+        <div id="multishotPrevious"></div>
     </div>
     <div class="col-9 pt-1 py-0 ps-4" id="multishotResults">
         {% if current is not None %}
@@ -27,6 +34,16 @@
 
     <script>
         $("img[id$='_help']").tooltip();
+        {% if current is None %}
+        // Prefill the multishot stage tilt from the collection parameters' tilt angle, when available.
+        (function() {
+            const collectionTilt = document.getElementById('id_tilt_angle');
+            const stageTilt = document.getElementById('id_stage_tilt_angle');
+            if (collectionTilt && stageTilt && Number(stageTilt.value) === 0 && collectionTilt.value !== '') {
+                stageTilt.value = collectionTilt.value;
+            }
+        })();
+        {% endif %}
     </script>
 
 </div>

@@ -111,7 +111,7 @@ class RunHole:
                     if not params.multishot_per_hole:
                         targets_to_register=[target]
                     else:
-                        targets_to_register= RunHole.split_target_for_multishot(multishot,target.coords,montage)
+                        targets_to_register= RunHole.split_target_for_multishot(multishot,target,montage)
                     add_targets(
                         grid,
                         h,
@@ -151,8 +151,14 @@ class RunHole:
     @staticmethod
     def split_target_for_multishot(
             shots:MultiShot,
-            target_coords:ArrayLike,
+            target:Target,
             montage: Montage
         ) -> List[Target]:
-        shots_in_pixels = shots.convert_shots_to_pixel(montage.pixel_size / 10_000) + target_coords
-        return Targets.create_targets_from_center(shots_in_pixels,montage)
+        """Place the multishot pattern around the hole target by offsetting its stage coordinates."""
+        if 'TiltAngle' in montage.metadata.columns:
+            tilt_angle = float(montage.metadata.iloc[0].TiltAngle)
+        elif shots.params is not None:
+            tilt_angle = shots.params.stage_tilt_angle
+        else:
+            tilt_angle = 0
+        return Targets.create_targets_from_stage_offsets(target, shots.shots, montage, tilt_angle=tilt_angle)

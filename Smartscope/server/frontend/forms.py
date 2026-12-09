@@ -290,8 +290,14 @@ class SetMultiShotForm(forms.Form):
     detector_size_x= forms.IntegerField(label='Detector size X (pix)' ,initial=5760,min_value=0,required=True,help_text='Detector Size along the horizontal axis') #np.array([5760,4092])
     detector_size_y= forms.IntegerField(label='Detector size Y (pix)' ,initial=4096, min_value=0,required=True,help_text='Detector Size along the vertical axis')
     pixel_size= forms.FloatField(label='Pixel Size (A/pix)',min_value=0,required=True,help_text='Pixel size of the Record preset')
-    beam_size = forms.IntegerField(label='Beam size (nm)', min_value=0, required=True, help_text='Beam diameter in nm')
+    beam_size = forms.IntegerField(label='Beam size (nm)', min_value=0, required=True, help_text='Beam diameter in nm. For a square beam, the diagonal of the square.')
+    beam_shape = forms.ChoiceField(label='Beam shape', choices=[('circle','Circular'),('square','Square')], initial='circle', required=True,
+                                   help_text='Shape of the illuminated area. Square beams are assumed aligned with the detector, with the beam size being the diagonal.')
     hole_size = forms.FloatField(label='Hole Size (um)', min_value=0, required=True, help_text='Grid hole size in micrometers')
+    stage_tilt_angle = forms.FloatField(label='Stage tilt angle (deg)', initial=0, min_value=-70, max_value=70, required=True,
+                                  help_text='Stage tilt used for collection. The hole appears compressed by cos(tilt) along Y.')
+    rotation_angle = forms.FloatField(label='Detector rotation (deg)', initial=0, min_value=-180, max_value=180, required=True,
+                                      help_text='RotationAngle from the Record image mdoc (detector vs. stage). Rotates the field of view and square beam in the schematic.')
     min_number_of_shots = forms.IntegerField(label='Minimum shots', min_value=2,initial=2,help_text='Minimum number of shots per hole to try.')
     max_number_of_shots = forms.IntegerField(label='Maximum shots', min_value=2,initial=2,help_text='Maxmimum number of shots per hole to try.')
     max_efficiency = forms.FloatField(label='Mininum field of view in hole (%)',initial=85, min_value=0, max_value=100,help_text="Minimum percentage of the total field of view accross all shots to fall within the hole.")

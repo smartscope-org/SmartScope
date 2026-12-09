@@ -28,6 +28,15 @@ class ProcessImage:
         return np.around(coords, decimals=3)
 
     @staticmethod
+    def stage_offset_to_pixel(stage_offset, rotation_angle, pixel_size_um, tilt_angle=0):
+        """Inverse of pixel_to_stage for an offset: stage offset (um) -> image pixel offset.
+
+        pixel_to_stage computes stage = StagePosition + rotate_axis(-pixel_offset * apix, RotationAngle) / [1, cos(tilt)].
+        """
+        specimen = np.asarray(stage_offset, dtype=float) * np.array([1, cos(radians(round(tilt_angle, 1)))])
+        return -ProcessImage.rotate_axis(specimen, -rotation_angle) / pixel_size_um
+
+    @staticmethod
     def rotate_axis(coord, angle, return_vector=False):
         theta = np.radians(angle)
         c, s = np.cos(theta), np.sin(theta)

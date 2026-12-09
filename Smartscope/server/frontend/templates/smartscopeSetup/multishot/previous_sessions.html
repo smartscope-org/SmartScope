@@ -1,0 +1,45 @@
+{% if rows %}
+<div class="small text-secondary mt-2">Click a row to fill the form.</div>
+<table class="table table-sm table-hover small mb-1" id="multishotPreviousTable">
+    <thead>
+        <tr>
+            <th>Date</th>
+            <th>Detector</th>
+            <th>Pixel (Å)</th>
+            <th>Beam (nm)</th>
+            <th>Hole (µm)</th>
+            <th>Tilt (°)</th>
+            <th>Rot. (°)</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in rows %}
+        <tr style="cursor: pointer;" data-params="{{ row.params_json }}" onclick="fillMultishotForm(this)"
+            title="{{ row.params.detector_size_x|default:'?' }} x {{ row.params.detector_size_y|default:'?' }} pix">
+            <td>{{ row.date }}</td>
+            <td>{{ row.detector }}</td>
+            <td>{{ row.params.pixel_size|default_if_none:"—" }}</td>
+            <td>{{ row.params.beam_size|default_if_none:"—" }}</td>
+            <td>{{ row.params.hole_size|default_if_none:"—" }}</td>
+            <td>{{ row.params.stage_tilt_angle|default_if_none:"—" }}</td>
+            <td>{{ row.params.rotation_angle|default_if_none:"—" }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+<script>
+    function fillMultishotForm(row) {
+        const params = JSON.parse(row.dataset.params);
+        for (const [field, value] of Object.entries(params)) {
+            const input = document.getElementById('id_' + field);
+            if (input && value !== null && value !== undefined) {
+                input.value = value;
+            }
+        }
+        row.parentElement.querySelectorAll('tr').forEach(r => r.classList.remove('table-primary'));
+        row.classList.add('table-primary');
+    }
+</script>
+{% else %}
+<div class="text-secondary small mt-2">No previous grids with multishot enabled found for this detector.</div>
+{% endif %}
