@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib.auth.models import User, Group
 from django.db import connection, reset_queries, transaction
 from django.template.response import SimpleTemplateResponse
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
 from django.template.loader import render_to_string
 from rest_framework import viewsets
 from rest_framework import permissions
@@ -37,6 +37,7 @@ from Smartscope.core.main_commands import check_pause
 from Smartscope.server.service.collection_params import update_collection_params
 from Smartscope.core.utils.ws_channel_layer_msg import broadcast_session_status
 from Smartscope.core.utils.file_manipulations import read_file
+from Smartscope.server.api.gallery import gallery_data, json_response, render_highmag_card, get_or_create_thumbnail
 
 logger = logging.getLogger(__name__)
 
@@ -142,12 +143,21 @@ class ExtraActionsMixin:
         response = FileResponse(img, content_type='image/*', as_attachment=True, filename=name)
         return response
 
+    @staticmethod
+    def _thumbnail(instance):
+        """Small cached webp for galleries; falls back to the full png if it can't be made."""
+        try:
+            return get_or_create_thumbnail(instance)
+        except Exception as err:
+            logger.warning(f'Could not create thumbnail for {instance}: {err}')
+            return instance.png
+
     @ action(detail=True, methods=['get'])
     def image(self, request, **kwargs):
         """Serve a target's png/webp or CTF image inline so cards can load it lazily by URL."""
         kind = request.query_params.get('kind', 'png')
         instance = self.get_object()
-        getters = {'png': lambda: instance.png, 'ctf': lambda: instance.ctf_img}
+        getters = {'png': lambda: instance.png, 'ctf': lambda: instance.ctf_img, 'thumb': lambda: self._thumbnail(instance)}
         if kind not in getters:
             return Response(dict(detail=f'Unknown image kind {kind}'), status=rest_status.HTTP_400_BAD_REQUEST)
         path = str(getters[kind]())
@@ -615,6 +625,12 @@ class AutoloaderGridViewSet(viewsets.ModelViewSet, GeneralActionsMixin, ExtraAct
             )
 
     @ action(detail=True, methods=['get'])
+    def gallery(self, request, **kwargs):
+        """Every completed high mag of the grid with the coordinates needed by the Gallery tab."""
+        obj = self.get_object()
+        return json_response(request, gallery_data(obj))
+
+    @ action(detail=True, methods=['get'])
     def export(self, resquest, **kwargs):
         obj = self.get_object()
         self.serializer_class = ExportMetaSerializer
@@ -814,13 +830,7 @@ class HoleModelViewSet(viewsets.ModelViewSet, GeneralActionsMixin, ExtraActionsM
         classifier = get_request_param(request, 'squareMethod', 'Micrographs curation')
         logger.info(f'Loading HighMag cards with \'{classifier}\' classifier')
         context['classifier'] = PLUGINS_FACTORY.get_plugin(classifier)
-        response_context= dict(cards=[])
-        for hole in queryset:
-            context['hole']=hole
-            # images are referenced by URL and lazy-loaded by the browser instead of base64-embedded
-            context['svg'] = hole.svg(href=hole.image_url('png')).as_svg()
-            context['ctf_url'] = hole.image_url('ctf')
-            response_context['cards'].append(render_to_string('holecard.html',context))
+        response_context = dict(cards=[render_highmag_card(hm, context['classifier']) for hm in queryset])
         resp = SimpleTemplateResponse(context=response_context, content_type='text/html', template='holecards.html')
         logger.debug(resp)
         return resp
@@ -893,6 +903,13 @@ class HighMagModelViewSet(viewsets.ModelViewSet, GeneralActionsMixin, ExtraActio
             if has_errors and not has_success:
                 return Response(status=200, data=return_data)
 
+
+    @ action(detail=True, methods=['get'])
+    def card(self, request, *args, **kwargs):
+        """Rendered holecard.html for a single high mag (Gallery tab zoomed view)."""
+        obj = HighMagModel.objects.select_related('hole_id', 'grid_id__session_id').get(pk=self.get_object().pk)
+        classifier = PLUGINS_FACTORY.get_plugin(get_request_param(request, 'squareMethod', 'Micrographs curation'))
+        return HttpResponse(render_highmag_card(obj, classifier), content_type='text/html')
 
     @ action(detail=True, methods=['get'])
     def fft(self, request, *args, **kwargs):

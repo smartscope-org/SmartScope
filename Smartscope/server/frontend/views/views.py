@@ -757,6 +757,14 @@ class CollectionStatsView(TemplateView):
         context = self.get_context_data(grid_id, **kwargs)
         return render(request,self.template_name, context)
     
+class GalleryView(LoginRequiredMixin, TemplateView):
+    """Gallery tab of the grid report: the page shell only, data is fetched as JSON by gallery.js."""
+    template_name = "autoscreenViewer/gallery.html"
+
+    def get(self, request, grid_id, *args, **kwargs):
+        grid = AutoloaderGrid.objects.get(pk=grid_id)
+        return render(request, self.template_name, dict(grid=grid))
+
 def getUsersInGroup(request):
     group = request.GET.get('group',None)
     if group is None:

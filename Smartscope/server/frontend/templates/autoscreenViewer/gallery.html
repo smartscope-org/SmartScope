@@ -1,0 +1,191 @@
+{% load static %}
+<div class="gal-root d-flex flex-row h-100" data-grid-id="{{grid.grid_id}}">
+    <!-- Styles live inside the fragment: htmx drops a leading <link> when it swaps this in. -->
+    <style>
+/* Gallery tab of the grid report. Everything is scoped under .gal-root. */
+.gal-root { min-height: 0; }
+
+.gal-root .gal-left {
+    flex: 2 1 0;
+    min-width: 0;
+}
+
+.gal-root .gal-right {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 4px;
+}
+
+.gal-root .gal-toolbar { flex-shrink: 0; border-bottom: 1px solid var(--bs-border-color, #dee2e6); }
+
+.gal-root .gal-scroll { overflow-y: auto; min-height: 0; }
+.gal-root .gal-table { min-height: 0; }
+.gal-root .gal-sentinel { height: 1px; }
+
+/* ---------- thumbnails ---------- */
+.gal-root .gal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+    padding: 6px;
+}
+
+.gal-root .gal-tile {
+    position: relative;
+    aspect-ratio: 1;
+    background: #222;
+    border-radius: 4px;
+    overflow: hidden;
+    cursor: zoom-in;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    contain: layout paint;
+}
+
+.gal-root .gal-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.gal-root .gal-tile:hover,
+.gal-root .gal-tile.gal-current { outline-color: #ffc107; }
+
+.gal-root .gal-caption {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 1px 5px;
+    font-size: 0.72rem;
+    color: #fff;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.gal-root .gal-metric { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.gal-root .gal-cell-thumb { height: 44px; width: 44px; object-fit: cover; border-radius: 2px; margin-top: 2px; }
+
+/* ---------- location maps ---------- */
+.gal-root .gal-map-box {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bs-light, #f8f9fa);
+    border-radius: 4px;
+}
+
+.gal-root .gal-map-title { font-size: 0.85rem; font-weight: 600; padding: 2px 6px; flex-shrink: 0; }
+
+.gal-root .gal-map-frame {
+    flex: 1 1 0;
+    min-height: 0;
+    container-type: size;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Largest box of aspect --ar that fits the frame. */
+.gal-root .gal-map {
+    --ar: 1;
+    position: relative;
+    aspect-ratio: var(--ar);
+    width: min(100cqw, calc(100cqh * var(--ar)));
+}
+
+.gal-root .gal-map img,
+.gal-root .gal-map svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.gal-root .gal-map.gal-empty-map { background: #e9ecef; }
+.gal-root .gal-map.gal-empty-map img { visibility: hidden; }
+
+.gal-root .gal-map svg * { vector-effect: non-scaling-stroke; fill: none; }
+.gal-root .gal-context * { stroke: rgba(255, 255, 255, 0.55); stroke-width: 1px; }
+.gal-root .gal-mark * { stroke: #ffc107; stroke-width: 3px; filter: drop-shadow(0 0 2px #000); }
+
+/* ---------- modal ---------- */
+.gal-root .gal-modal { background: rgba(0, 0, 0, 0.5); }
+.gal-root .gal-modal .gal-card { margin: 0; }
+
+.gal-spin { display: inline-block; animation: gal-spin 0.8s linear infinite; }
+@keyframes gal-spin { to { transform: rotate(360deg); } }
+    </style>
+    <div class="gal-left d-flex flex-column h-100">
+        <div class="gal-toolbar d-flex align-items-center gap-2 px-2 py-1">
+            <div class="btn-group btn-group-sm" role="group" aria-label="View">
+                <button type="button" class="btn btn-outline-secondary active" data-gal-view="gallery" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Thumbnail gallery">
+                    <i class="bi bi-grid-3x3-gap"></i></button>
+                <button type="button" class="btn btn-outline-secondary" data-gal-view="table" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Table with metadata">
+                    <i class="bi bi-table"></i></button>
+            </div>
+            <label class="small text-muted mb-0 ms-2" for="gal-sort-{{grid.grid_id}}">Sort by</label>
+            <select class="form-select form-select-sm gal-sort w-auto" id="gal-sort-{{grid.grid_id}}" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Metric used to order the high mags">
+                <option value="completion_time">Completion time</option>
+                <option value="ctffit">CTF fit</option>
+                <option value="defocus">Defocus</option>
+                <option value="astig">Astigmatism</option>
+                <option value="ice_thickness">Ice thickness</option>
+                <option value="offset">Targeting offset</option>
+                <option value="label">Hole</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-secondary gal-dir" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Descending: click for ascending">
+                <i class="bi bi-sort-down"></i></button>
+            <span class="gal-count small text-muted ms-2"></span>
+            <button type="button" class="btn btn-sm btn-ghost ms-auto gal-refresh" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Reload high mags (picks up new acquisitions)">
+                <i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+        <div class="gal-scroll flex-grow-1">
+            <div class="gal-grid"></div>
+            <div class="gal-sentinel"></div>
+            <div class="gal-empty text-muted text-center p-4 d-none">No completed high-magnification images yet.</div>
+        </div>
+        <div class="gal-table ag-theme-balham flex-grow-1 d-none"></div>
+    </div>
+    <div class="gal-right d-flex flex-column h-100 px-1">
+        <div class="gal-map-box">
+            <div class="gal-map-title">Atlas</div>
+            <div class="gal-map-frame"><div class="gal-map" data-level="atlas"></div></div>
+        </div>
+        <div class="gal-map-box">
+            <div class="gal-map-title" data-title="square">Square</div>
+            <div class="gal-map-frame"><div class="gal-map" data-level="square"></div></div>
+        </div>
+        <div class="gal-map-box">
+            <div class="gal-map-title" data-title="hole">Hole</div>
+            <div class="gal-map-frame"><div class="gal-map" data-level="hole"></div></div>
+        </div>
+    </div>
+
+    <div class="modal fade gal-modal" tabindex="-1" aria-hidden="true" data-bs-backdrop="false">
+        <div class="modal-dialog modal-xl modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header py-1">
+                    <button type="button" class="btn btn-sm btn-ghost gal-prev" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Previous (←)"><i class="bi bi-chevron-left"></i></button>
+                    <span class="gal-modal-pos small text-muted mx-2"></span>
+                    <button type="button" class="btn btn-sm btn-ghost gal-next" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Next (→)"><i class="bi bi-chevron-right"></i></button>
+                    <button type="button" class="btn-close ms-auto" data-bs-dismiss="modal" aria-label="Close" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Close (Esc)"></button>
+                </div>
+                <div class="modal-body p-1 gal-modal-body"></div>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    (function () {
+        const root = document.currentScript ? document.currentScript.previousElementSibling : null
+        const start = () => window.SmartscopeGallery.init(root || document.querySelector('.gal-root'))
+        if (window.SmartscopeGallery) { start(); return }
+        $.ajax({ url: "{% static 'gallery.js' %}", dataType: 'script', cache: true }).done(start)
+    })()
+</script>

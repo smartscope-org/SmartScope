@@ -31,6 +31,7 @@ urlpatterns = [
     path('navigation/setstrategy/<strategy>/',views.NavigationStrategyView().set_strategy,kwargs={'grid_id': ''},name='setNavigationStrategy'),
     path('navigation/setstrategy/<strategy>/<grid_id>',views.NavigationStrategyView().set_strategy,name='setNavigationStrategy'),
     path('collectionstats/<grid_id>/',views.CollectionStatsView.as_view(),name='collectionStats'),
+    path('gallery/<grid_id>/',views.GalleryView.as_view(),name='collectionGallery'),
     path('targethistory/<grid_id>/',views.targetHistory,name='targetHistory'),
     path('tags/<grid_id>/',tags.tag_manager,name='tagsManager'),
     path('tags/addsampletypetag/<grid_id>/',tags.add_sample_type_tag,name='addSampleTypeTag'),
