@@ -16,14 +16,6 @@
         cursor: pointer;
     }
 
-    input[readonly] {
-        background-color: transparent;
-        border-color: #908f8f;
-        color: #908f8f;
-        cursor: default;
-        pointer-events: none;
-    }
-
     /* Chrome, Safari, Edge, Opera */
     input::-webkit-outer-spin-button,
     input::-webkit-inner-spin-button {
@@ -36,38 +28,109 @@
     -moz-appearance: textfield;
     }
 </style>
-<body>
-
-<div class="row align-items-center slider-container">
-    <div class="col-2">
-        <input type="number" id="sliderValue1" step="0.01" class="form-control" readonly>
-    </div>
-    <div class="slider col-8" id="slider">
+<div class="d-flex flex-row align-items-center gap-3 slider-container">
+    <input type="number" id="sliderValue1" step="any" class="form-control flex-shrink-0" style="width: 6rem;" title="Low limit (type a value and press Enter)">
+    <div class="slider flex-grow-1" id="slider">
         <div id="slider-fill" style="position: absolute; height: 100%; background-color: #007bff; border-radius: 10px;"></div>
         <div class="slider-handle" id="handle1"></div>
         <div class="slider-handle" id="handle2"></div>
     </div>
-    <div class="col-2">
-        <input type="number" id="sliderValue2" step="0.01" class="form-control" readonly>
-    </div>
+    <input type="number" id="sliderValue2" step="any" class="form-control flex-shrink-0" style="width: 6rem;" title="High limit (type a value and press Enter)">
 </div>
+
+{{ selector_values|json_script:"selectorValues" }}
+{{ others_rejected|json_script:"othersRejected" }}
+{{ curation|json_script:"curation" }}
+{{ target_state_by_id|json_script:"targetStateById" }}
 
 <script>
     $('#fullOverlayMenu').ready(function() {
+        const GOOD_COLOR = '#2ca02c';
+        const BAD_COLOR = '#d62728';
+        const NONE_COLOR = '#999999';
+
         const $slider = $('#slider');
         const $handle1 = $('#handle1');
         const $handle2 = $('#handle2');
+        const $input1 = $('#sliderValue1');
+        const $input2 = $('#sliderValue2');
+        const selectorValues = JSON.parse(document.getElementById('selectorValues').textContent);
+        // Targets already rejected ('0' in their selection score string) by something other than
+        // this selector: stage range, classifiers, other selectors, clustering.
+        const othersRejected = JSON.parse(document.getElementById('othersRejected').textContent);
+        // Curated high-mag label per target: 'good', 'bad' or null (not curated).
+        const curation = JSON.parse(document.getElementById('curation').textContent);
+        // pk -> [rejectedByOthers, curation], for the square images.
+        const targetStateById = JSON.parse(document.getElementById('targetStateById').textContent);
 
-        let minvalue = {{values_range.0}};
-        let maxvalue = {{values_range.1}};
-        let pos1 = ({{initial_limits.0}} - minvalue)/(maxvalue-minvalue) * ($slider.width()- $handle1.width()) - $handle1.width()/2;
-        let pos2 = ({{initial_limits.1}} - minvalue)/(maxvalue-minvalue) *($slider.width()- $handle1.width()) + $handle2.width()/2;
+        const minvalue = {{ values_range.0 }};
+        const maxvalue = {{ values_range.1 }};
+        // Limits are the source of truth; handle positions are derived from them.
+        // Limits are kept rounded to 2 decimals (what is shown and saved).
+        function round2(v) {
+            return Math.round(v * 100) / 100;
+        }
+        let low = round2({{ initial_limits.0 }});
+        let high = round2({{ initial_limits.1|default_if_none:values_range.1 }});
+        // State of each plotted point ('good' | 'bad' | 'none'), set by updatePlotColors.
+        let pointStates = [];
 
-        $handle1.css('left', pos1);
-        $handle2.css('left', pos2);
+        const range = maxvalue - minvalue;
 
-        updateFill()
-        updateSliderValues(calculatePos())
+        function trackWidth() {
+            return $slider.width() - $handle1.width();
+        }
+
+        function valueToPos(v) {
+            if (range <= 0) return 0;
+            const pos = (v - minvalue) / range * trackWidth();
+            return Math.min(Math.max(pos, 0), trackWidth());
+        }
+
+        function posToValue(p) {
+            return round2(p / trackWidth() * range + minvalue);
+        }
+
+        // Bad: the selection rejects it ('0' in its score string; this selector's part is 0 when the
+        // value is outside the inclusive limits) or its micrographs are curated Bad.
+        // Good: selected and curated Good. None: selected but not curated, or no value.
+        function targetState(v, rejectedByOthers, curated) {
+            if (v === null || isNaN(v)) return 'none';
+            if (rejectedByOthers || v < low || v > high || curated === 'bad') return 'bad';
+            return curated === 'good' ? 'good' : 'none';
+        }
+        const STATE_COLOR = { good: GOOD_COLOR, bad: BAD_COLOR, none: NONE_COLOR };
+
+        function positionHandles() {
+            const pos1 = valueToPos(low);
+            const pos2 = valueToPos(high);
+            $handle1.css('left', pos1);
+            $handle2.css('left', pos2);
+            $('#slider-fill').css({ left: (pos1 + $handle1.width() / 2) + 'px', width: (pos2 - pos1) + 'px' });
+        }
+
+        function render(updateInputs) {
+            positionHandles();
+            if (updateInputs) {
+                $input1.val(low.toFixed(2));
+                $input2.val(high.toFixed(2));
+            }
+            updateHRect();
+            updatePlotColors();
+            updateSvgColor();
+        }
+
+        render(true);
+
+        // The slider width follows the window, so handle pixel positions must be recomputed.
+        // Namespaced and reset so reopening the viewer doesn't stack handlers; removed once the overlay is gone.
+        $(window).off('resize.selectorSlider').on('resize.selectorSlider', function() {
+            if (!document.getElementById('slider')) {
+                $(window).off('resize.selectorSlider');
+                return;
+            }
+            positionHandles();
+        });
 
         $handle1.mousedown(function(e) {
             e.preventDefault();
@@ -81,103 +144,115 @@
             $(document).mouseup(stopDrag2);
         });
 
-        function calculatePos() {
-            let value1 = (pos1 / ($slider.width() - $handle1.width()) * (maxvalue-minvalue) + minvalue).toFixed(2);
-            let value2 = (pos2 / ($slider.width() - $handle1.width()) * (maxvalue-minvalue) + minvalue).toFixed(2);
-            console.log(value1, value2);
-            return [value1, value2];
-        }
-
-        function updateFill() {
-            const left = pos1 + $handle1.width() / 2;
-            const width = pos2 - pos1;
-            $('#slider-fill').css({ left: left + 'px', width: width + 'px' });
-        }
-
         function onDrag1(e) {
             let newX = e.clientX - $slider.offset().left;
-            newX = Math.min(newX, pos2);
-            newX = Math.max(newX, 0);
-            $handle1.css('left', newX);
-            pos1 = newX;
-            updateFill()
-            let values = calculatePos();
-            updateHRect(values);
-            updateSliderValues(values);
-            updateSvgColor(values)
+            newX = Math.min(Math.max(newX, 0), valueToPos(high));
+            low = Math.min(posToValue(newX), high);
+            $input1.removeClass('is-invalid');
+            render(true);
         }
 
         function onDrag2(e) {
             let newX = e.clientX - $slider.offset().left;
-            newX = Math.min(newX, $slider.width() - $handle2.width());
-            newX = Math.max(newX, pos1);
-            $handle2.css('left', newX);
-            pos2 = newX;
-            updateFill()
-            let values = calculatePos();
-            updateHRect(values);
-            updateSliderValues(values);
-            updateSvgColor(values)
+            newX = Math.min(Math.max(newX, valueToPos(low)), trackWidth());
+            high = Math.max(posToValue(newX), low);
+            $input2.removeClass('is-invalid');
+            render(true);
         }
 
         function stopDrag1() {
             $(document).off('mousemove', onDrag1);
             $(document).off('mouseup', stopDrag1);
- 
         }
 
         function stopDrag2() {
             $(document).off('mousemove', onDrag2);
             $(document).off('mouseup', stopDrag2);
-            // let values = calculatePos();
-            // updateHRect(values);
         }
 
-        function updateSliderValues(values) {
-            $('#sliderValue1').val(values[0]);
-            $('#sliderValue2').val(values[1]);
+        // Typed limits: applied on Enter or when the field loses focus.
+        function applyTyped($input, which) {
+            const v = round2(parseFloat($input.val()));
+            const valid = !isNaN(v) && (which === 'low' ? v <= high : v >= low);
+            $input.toggleClass('is-invalid', !valid);
+            if (!valid) return;
+            $input.val(v.toFixed(2));
+            if (which === 'low') { low = v; } else { high = v; }
+            render(false);
         }
 
-        function updateHRect(values) {
-            const currentLayout = document.getElementById('selectorPlot').layout;
-            console.log(currentLayout);
-            const xRange = currentLayout.xaxis.range;
-            console.log(xRange)
+        $input1.on('change', function() { applyTyped($input1, 'low'); });
+        $input2.on('change', function() { applyTyped($input2, 'high'); });
+        $input1.add($input2).on('keydown', function(e) {
+            if (e.key === 'Enter') {
+                // Don't submit the surrounding form; apply the value instead.
+                e.preventDefault();
+                $(this).trigger('change');
+            }
+        });
+
+        function updateHRect() {
             const update = {
                 shapes: [{
                     type: 'rect',
-                    xref: 'x',
+                    xref: 'paper',
                     yref: 'y',
-                    x0: xRange[0],
-                    x1: xRange[1],
-                    y0: values[0],
-                    y1: values[1],
-                    line: {
-                        width: 0
-                    },
-                    fillcolor: 'lightgreen',
-                    opacity: 0.5
+                    x0: 0,
+                    x1: 1,
+                    y0: low,
+                    y1: high,
+                    line: { width: 0 },
+                    fillcolor: GOOD_COLOR,
+                    opacity: 0.12,
+                    layer: 'below'
                 }]
             };
-
             Plotly.relayout('selectorPlot', update);
         }
-        function updateSvgColor(values) {
-            const minVal = parseFloat(values[0]);
-            const maxVal = parseFloat(values[1]);
 
+        function updatePlotColors() {
+            const counts = { good: 0, bad: 0, none: 0 };
+            pointStates = selectorValues.map(function(v, i) {
+                return targetState(v, othersRejected[i], curation[i]);
+            });
+            const colors = pointStates.map(function(state) {
+                counts[state]++;
+                return STATE_COLOR[state];
+            });
+            Plotly.restyle('selectorPlot', { 'marker.color': [colors] }, [0]);
+            $('#selectorCounts').html(
+                '<span data-state="good" style="color:' + GOOD_COLOR + '">&#9679; Good: ' + counts.good + '</span>' +
+                '<span class="mx-2"></span>' +
+                '<span data-state="bad" style="color:' + BAD_COLOR + '">&#9679; Bad: ' + counts.bad + '</span>' +
+                '<span class="mx-2"></span>' +
+                '<span data-state="none" style="color:' + NONE_COLOR + '">&#9679; Not curated: ' + counts.none + '</span>'
+            );
+        }
+
+        // Hovering a count enlarges that group's points and fades the others, so small groups
+        // (e.g. a couple of curated holes among thousands) can be found on the plot.
+        const HIGHLIGHT_SIZE = 11, BASE_SIZE = 6, FADED_OPACITY = 0.15;
+        $('#selectorCounts').off('.highlight')
+            .on('mouseenter.highlight', '[data-state]', function() {
+                const state = $(this).data('state');
+                Plotly.restyle('selectorPlot', {
+                    'marker.size': [pointStates.map(s => s === state ? HIGHLIGHT_SIZE : BASE_SIZE)],
+                    'marker.opacity': [pointStates.map(s => s === state ? 1 : FADED_OPACITY)],
+                }, [0]);
+            })
+            .on('mouseleave.highlight', '[data-state]', function() {
+                Plotly.restyle('selectorPlot', { 'marker.size': null, 'marker.opacity': null }, [0]);
+            });
+
+        function updateSvgColor() {
             $('.selectorTarget').each(function() {
                 const itemValue = parseFloat($(this).attr('value'));
                 if (isNaN(itemValue)) {
                     console.warn('selectorTarget missing/invalid value attribute:', this);
                 }
-                $(this).attr('stroke',  (minVal < itemValue &&  itemValue < maxVal) ? 'lightgreen' : 'red');
+                const st = targetStateById[$(this).attr('id')] || [false, null];
+                $(this).attr('stroke', STATE_COLOR[targetState(itemValue, st[0], st[1])]);
             });
         }
-
-
     });
 </script>
-
-</body>
-</html>

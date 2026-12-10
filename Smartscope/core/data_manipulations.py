@@ -7,7 +7,7 @@ from Smartscope.lib.image.target import Target
 from Smartscope.core.models import AtlasModel
 from smartscope_connector.Datatypes.querylist import QueryList
 from Smartscope.core.selector_sorter import initialize_selector, initialize_selector_from_embeddings
-from Smartscope.core.settings.worker import PLUGINS_FACTORY
+from Smartscope.core.settings.worker import PLUGINS_FACTORY, CURATION_LABEL_METHODS
 import numpy as np
 
 from smartscope_connector import models
@@ -42,6 +42,34 @@ def get_target_methods(targets, method_type:['selectors','finders','classifiers'
     return set().union(*map(get_selector_methods_names, targets))
 
 
+TARGET_LABEL_RELATIONS = ('finders', 'classifiers', 'selectors')
+
+def load_targets_with_labels(model, grid_id) -> list:
+    """All targets of `model` (e.g. HoleModel, SquareModel) on a grid, with their finders, classifiers
+    and selectors preloaded, for whole-grid passes like filter_targets.
+
+    Same result as prefetch_related on those generic relations, but much faster on large grids
+    (~1.5 s instead of ~9 s for 14k holes): Django's generic prefetch builds a queryset per target,
+    here each relation is one query grouped in Python. `.all()` on a relation then returns the
+    preloaded list without querying."""
+    from collections import defaultdict
+    from django.contrib.contenttypes.models import ContentType
+    from Smartscope.core.models import Finder, Classifier, Selector
+
+    targets = list(model._base_manager.filter(grid_id=grid_id))
+    content_type = ContentType.objects.get_for_model(model)
+    pks = [t.pk for t in targets]
+    for name, label_model in zip(TARGET_LABEL_RELATIONS, (Finder, Classifier, Selector)):
+        grouped = defaultdict(list)
+        for label in label_model.objects.filter(content_type=content_type, object_id__in=pks):
+            grouped[label.object_id].append(label)
+        for target in targets:
+            if not hasattr(target, '_prefetched_objects_cache'):
+                target._prefetched_objects_cache = {}
+            target._prefetched_objects_cache[name] = grouped.get(target.pk, [])
+    return targets
+
+
 def randomized_choice(filtered_set: set, n: int):
     choices = []
     while n >= len(filtered_set):
@@ -69,12 +97,35 @@ def filter_out_of_range(target,stage_radius_limit:int = 975, offset_x:float=0, o
 def count_filtered(filtered, value:str="0"):
     return len(list(filter(lambda x: x == value, filtered)))
 
+def curation_labels(grid, level:str='hole') -> dict:
+    """Curation labels of this grid rolled up per hole (level='hole') or per square (level='square'):
+    {pk: 1 if any curation label on it (or on its high-mag images) is good, else 0}. Uncurated ones are absent.
+    A label is good when its class 'value' in the plugin config is > 0 and bad when <= 0, as in filter_targets."""
+    from Smartscope.core.models import HoleModel, HighMagModel
+    if level not in ('hole', 'square'):
+        raise ValueError(f"level should be 'hole' or 'square', got {level!r}")
+    hole_key, highmag_key = ('hole_id', 'hole_id') if level == 'hole' else ('square_id', 'hole_id__square_id')
+    fields = ('classifiers__method_name', 'classifiers__label')
+    rows = list(HoleModel.objects.filter(grid_id=grid, classifiers__method_name__in=CURATION_LABEL_METHODS)
+                .values_list(hole_key, *fields))
+    rows += list(HighMagModel.objects.filter(grid_id=grid, classifiers__method_name__in=CURATION_LABEL_METHODS)
+                 .values_list(highmag_key, *fields))
+    labels = {}
+    for key, method, label in rows:
+        classes = PLUGINS_FACTORY.get_plugin(method).classes
+        if label not in classes:
+            logger.warning(f'Unknown label {label!r} for classifier {method!r}; ignoring it.')
+            continue
+        good = int(classes[label].value > 0)
+        labels[key] = max(labels.get(key, 0), good)
+    return labels
+
 def add_selector_to_score_string(score, selector_class):
     return score + str(selector_class)
 
-def filter_targets(grid, targets, stage_radius_limit:int = 975, offset_x:float=0, offset_y:float=0):
+def filter_targets(grid, targets, stage_radius_limit:int = 975, offset_x:float=0, offset_y:float=0, exclude_selectors=()):
     classifiers = get_target_methods(targets, 'classifiers')
-    selectors = get_target_methods(targets, 'selectors')
+    selectors = get_target_methods(targets, 'selectors') - set(exclude_selectors)
     emdbedding_methods = ['Sim Siam Clustering']
 
     ##Filter out of range targets

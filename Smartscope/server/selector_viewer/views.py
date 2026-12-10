@@ -1,12 +1,16 @@
 
 import logging
 import plotly.express as px
+from plotly.offline import get_plotlyjs, get_plotlyjs_version
 
 from django.http import HttpResponse, HttpRequest
 from django.template.response import TemplateResponse
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from typing import List, Optional
+
+from Smartscope.core.data_manipulations import filter_targets, curation_labels, load_targets_with_labels
 from Smartscope.core.models import AutoloaderGrid, HoleModel, SquareModel, AtlasModel
 from Smartscope.core.selector_sorter import SelectorSorter, initialize_selector, save_selector_data, save_to_grid_type
 from Smartscope.core.settings.worker import PLUGINS_FACTORY
@@ -41,20 +45,68 @@ def set_transparent_background(fig):
 #     fig = set_transparent_background(fig)
 #     return fig.to_html(full_html=False, config = {'displayModeBar': False})
 
-def plot_scatter_selector(selector_sorter:SelectorSorter):
+GOOD_COLOR = '#2ca02c'
+BAD_COLOR = '#d62728'
+NONE_COLOR = '#999999'
+
+
+def rejected_by_other_filters(grid:AutoloaderGrid, targets, selector:str, maglevel) -> List[bool]:
+    """For each target, whether the selection score string (see filter_targets) already contains
+    a '0' once this selector's own contribution is left out, i.e. the target is rejected by the
+    stage range, a classifier, another selector or the clustering, whatever this selector's limits are.
+    A target is then good iff it is not rejected here and this selector's class is not 0."""
+    limits_kwargs = {}
+    if maglevel is AtlasModel:
+        detector = grid.session_id.detector_id
+        limits_kwargs['offset_x'] = detector.atlas_to_search_offset_x
+        limits_kwargs['offset_y'] = detector.atlas_to_search_offset_y
+    filtered = filter_targets(grid, targets, exclude_selectors=[selector], **limits_kwargs)
+    return ['0' in score for score in filtered]
+
+
+def target_curation(grid:AutoloaderGrid, targets, maglevel) -> List[Optional[str]]:
+    """Curation of each target: 'good' if any curation label on the hole (or its high-mag images) has a
+    plugin class value > 0, 'bad' if all are <= 0, None if not curated.
+    At atlas level the targets are squares, so labels are rolled up per square."""
+    labels = curation_labels(grid, level='square' if maglevel is AtlasModel else 'hole')
+    return [None if t.pk not in labels else ('good' if labels[t.pk] else 'bad') for t in targets]
+
+
+def point_color(value, selector_class, rejected_by_others, curation):
+    """Bad if the selection rejects it ('0' in its score string) or its micrographs are curated bad;
+    good only if selected and curated good; None (grey) if selected but not curated, or no value."""
+    if value is None:
+        return NONE_COLOR
+    if selector_class == 0 or rejected_by_others or curation == 'bad':
+        return BAD_COLOR
+    return GOOD_COLOR if curation == 'good' else NONE_COLOR
+
+
+def plot_scatter_selector(selector_sorter:SelectorSorter, others_rejected:List[bool], curation:List[Optional[str]]):
     data = list(selector_sorter.values)
-    fig = px.scatter(y=data, labels={'x': 'Holes','y': 'Selector Value', 'color': 'Clusters'})
-    fig.add_hrect(y0=selector_sorter.limits[0], y1=selector_sorter.limits[1], fillcolor='lightgreen', opacity=0.5, line_width=0)
+    low, high = selector_sorter.limits
+    colors = list(map(point_color, data, selector_sorter.classes, others_rejected, curation))
+    # WebGL: 14k points draw and restyle (slider, hover highlight) much faster than SVG markers.
+    fig = px.scatter(y=data, labels={'x': 'Holes','y': 'Selector Value', 'color': 'Clusters'}, render_mode='webgl')
+    fig.update_traces(marker=dict(color=colors))
+    fig.add_hrect(y0=low, y1=high, fillcolor=GOOD_COLOR, opacity=0.12, line_width=0)
     fig = apply_default_style(fig)
-    return fig.to_html(full_html=False, config = {'displayModeBar': False}, div_id='selectorPlot')
+    # No fixed height: the plot fills its container in selector_view.html, which shares the window
+    # height with the example squares; 'responsive' redraws it when the window is resized.
+    # plotly.js itself is loaded once by base.html (see plotly_js), not inlined here.
+    return fig.to_html(full_html=False, include_plotlyjs=False, config = {'displayModeBar': False, 'responsive': True},
+                       default_height='100%', div_id='selectorPlot')
 
 def draw_selector_image(selector:str, grid:AutoloaderGrid,maglevel=SquareModel, num_to_plot=3):
+    """SVGs of a few random completed images with their targets outlined, and the pks of those targets."""
     objs = maglevel.objects.filter(grid_id=grid, status=status.COMPLETED).order_by('?')[:num_to_plot]
     plots = []
+    drawn_pks = []
     for obj in objs:
         selector_sorter = initialize_selector(grid,selector, obj.targets)
         plots.append(drawSelector(obj, selector_sorter).as_svg())
-    return plots
+        drawn_pks += list(obj.targets.values_list('pk', flat=True))
+    return plots, drawn_pks
 
 
 def selector_view(request, grid_id, selector, maglevel='square'):
@@ -63,14 +115,43 @@ def selector_view(request, grid_id, selector, maglevel='square'):
     context = dict()
     context['grid_id'] = grid_id
     grid = AutoloaderGrid.objects.get(grid_id=grid_id)
-    selector_sorter = initialize_selector(grid, selector, maglevel.target_model().display.filter(grid_id=grid_id))
+    # One list so the sorter values and the score strings share the same target order.
+    targets = load_targets_with_labels(maglevel.target_model(), grid_id)
+    selector_sorter = initialize_selector(grid, selector, targets)
+    # Limits are shown and saved with 2 decimals; use the rounded ones throughout.
+    selector_sorter.limits = [None if l is None else round(float(l), 2) for l in selector_sorter.limits]
+    others_rejected = rejected_by_other_filters(grid, targets, selector, maglevel)
+    curation = target_curation(grid, targets, maglevel)
     context['selector'] = PLUGINS_FACTORY.get_plugin(selector)
     context['initial_limits'] = selector_sorter.limits
     context['values_range'] = selector_sorter.values_range
-    context['graph'] = plot_scatter_selector(selector_sorter)
-    context['selector_image'] = draw_selector_image(selector, grid, maglevel)
+    context['selector_values'] = [None if v is None else float(v) for v in selector_sorter.values]
+    context['others_rejected'] = others_rejected
+    context['curation'] = curation
+    context['graph'] = plot_scatter_selector(selector_sorter, others_rejected, curation)
+    context['selector_image'], drawn_pks = draw_selector_image(selector, grid, maglevel)
+    # Keyed by target pk, for colouring the square images (their rectangles carry the pk as id).
+    # Only the targets drawn in those images are needed.
+    drawn_pks = set(drawn_pks)
+    context['target_state_by_id'] = {str(t.pk): [r, c] for t, r, c in zip(targets, others_rejected, curation) if t.pk in drawn_pks}
     return TemplateResponse(request, 'selector_view.html', context)
 
+
+
+_PLOTLY_JS = None
+
+def plotly_js(request, version):
+    """The plotly.js bundle that ships with the installed plotly.py, served once and cached by the
+    browser (the version is in the URL, so an upgrade changes the URL). Pages load it from base.html,
+    so plot fragments don't have to inline the 4.8 MB library each time."""
+    global _PLOTLY_JS
+    if version != get_plotlyjs_version():
+        return HttpResponse('Unknown plotly.js version', status=404)
+    if _PLOTLY_JS is None:
+        _PLOTLY_JS = get_plotlyjs()
+    response = HttpResponse(_PLOTLY_JS, content_type='application/javascript')
+    response['Cache-Control'] = 'public, max-age=31536000, immutable'
+    return response
 
 
 def extract_selector_limits(data:HttpRequest):

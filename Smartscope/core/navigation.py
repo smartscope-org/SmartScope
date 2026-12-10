@@ -17,6 +17,7 @@ from django.contrib.contenttypes.models import ContentType
 from Smartscope.core.models.target_label import Finder, Selector
 from Smartscope.core.models.hole import HoleModel as HoleModelClass
 from Smartscope.core.selector_sorter import initialize_selector
+from Smartscope.core.data_manipulations import curation_labels
 from Smartscope.core.settings.worker import SMARTSCOPE_CUSTOM_CONFIG, SMARTSCOPE_DEFAULT_CONFIG
 from Smartscope.core.quality_probe import load_probes, calibrate
 
@@ -131,23 +132,13 @@ class ProbeGreedyNavigationStrategy(NavigationStrategy):
                    'best predicted P(good) minus a penalty for its distance from the last completed hole.')
     # Penalty for the farthest candidate, in units of P(good)
     distance_weight = 0.5
-    # HighMag classifier methods whose Good/Bad labels are used to recalibrate the probes
-    label_methods = ('Manual Curation', 'nextPYP Curation')
 
     def get_square_queue(self):
         return OriginalNavigationStrategy(self.grid).get_square_queue()
 
     def _grid_labels(self):
         """Hole-level labels on this grid: 1 if any of its micrographs is Good, else 0."""
-        labels = {}
-        rows = HighMagModel.objects.filter(
-            grid_id=self.grid,
-            classifiers__method_name__in=self.label_methods,
-            classifiers__label__in=['Good', 'Bad'],
-        ).values_list('hole_id', 'classifiers__label')
-        for hole_id, label in rows:
-            labels[hole_id] = max(labels.get(hole_id, 0), int(label == 'Good'))
-        return labels
+        return curation_labels(self.grid, level='hole')
 
     def get_hole_queue(self):
         candidates = list(self.grid.holemodel_set.filter(selected=True, square_id__status=status.COMPLETED).

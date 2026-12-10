@@ -35,16 +35,21 @@ class SimSiamEmbedding(Embedding):
     def cluster_file(grid, mag_level):
         return grid.directory / f'sim_siam_clusters_{mag_level}.parquet.zip'
 
-    def load_clusters(self, grid, mag_level) -> Optional[pd.DataFrame]:
+    def load_clusters(self, grid, mag_level, columns: Optional[List[str]] = None) -> Optional[pd.DataFrame]:
         """Cluster assignments/projections (index = pk). Written asynchronously by the debounced
-        clustering task. Falls back to the legacy layout where they lived in the embeddings file."""
+        clustering task. Falls back to the legacy layout where they lived in the embeddings file.
+        columns: read only these columns (much faster on the large legacy embeddings file)."""
         file = self.cluster_file(grid, mag_level)
         if file.is_file():
-            return pd.read_parquet(file)
+            return pd.read_parquet(file, columns=columns)
         if self.is_embedding_data(grid, mag_level):
-            df = self.load_data(grid, mag_level)
-            if 'assignments' in df.columns:
-                return df
+            if columns is None:
+                df = self.load_data(grid, mag_level)
+                return df if 'assignments' in df.columns else None
+            try:
+                return pd.read_parquet(grid.directory / f'sim_siam_embeddings_{mag_level}.parquet.zip', columns=columns)
+            except ValueError:  # pyarrow's ArrowInvalid: a requested column is absent, i.e. not clustered here
+                return None
         return None
 
     def is_clustering_stale(self, grid, mag_level) -> bool:
@@ -168,7 +173,7 @@ class SimSiamEmbedding(Embedding):
             grid = AutoloaderGrid.objects.get(grid_id=grid_id)
         else:
             grid = grid_id
-        data = self.load_clusters(grid, mag_level)
+        data = self.load_clusters(grid, mag_level, columns=['assignments'])
         if data is None:
             return None, 0
         pks = [obj.pk for obj in queryset]

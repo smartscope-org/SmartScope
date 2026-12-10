@@ -41,6 +41,10 @@ PROTOCOLS_FACTORY = ProtocolsFactory(SMARTSCOPE_DEFAULT_PROTOCOLS, SMARTSCOPE_CU
 ##Register available protocol commands
 PROTOCOL_COMMANDS_FACTORY = get_protocol_commands(EXTERNAL_PLUGINS_LIST)
 
+## Classifier plugins that hold the curated quality. 'Micrographs curation' labels are set on the holes,
+## 'nextPYP Curation' labels on the high-mag images (see data_manipulations.curation_labels).
+CURATION_LABEL_METHODS = ('Micrographs curation', 'nextPYP Curation')
+
 DEFAULT_PREPROCESSING_PIPELINE = [ SMARTSCOPE_CUSTOM_CONFIG / 'default_preprocessing.json', SMARTSCOPE_DEFAULT_CONFIG / 'default_preprocessing.json' ]
 NEXTPYP_PREPROCESSING_PIPELINE = [ SMARTSCOPE_CUSTOM_CONFIG / 'nextpyp_preprocessing.json', SMARTSCOPE_DEFAULT_CONFIG / 'nextpyp_preprocessing.json' ]
 

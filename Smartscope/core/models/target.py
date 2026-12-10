@@ -123,6 +123,8 @@ class Target(BaseModel):
         return True
 
     def is_position_within_stage_limits(self, stage_radius_limit:int = 975, offset_x:float=0, offset_y:float=0) -> bool:
-        return self.finders.order_by('-created_at').first().is_position_within_stage_limits(stage_radius_limit, offset_x, offset_y)
+        # Pick the latest finder in Python so prefetched finders are used (no query per target).
+        finder = max(self.finders.all(), key=lambda f: f.created_at)
+        return finder.is_position_within_stage_limits(stage_radius_limit, offset_x, offset_y)
 
 

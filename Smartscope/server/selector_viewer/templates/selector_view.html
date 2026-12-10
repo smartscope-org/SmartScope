@@ -6,42 +6,63 @@
 
 
 {% block overlay_content %}
+<style>
+    /* Fill the overlay below its title: fixed-size rows keep their height, and the plot and the
+       example squares share the rest, so the whole panel fits the window and scales with it.
+       Change the flex-grow numbers to rebalance plot vs. images. */
+    #selectorLayout {
+        display: flex;
+        flex-direction: column;
+        height: calc(100% - 3.5rem);
+    }
+    #selectorLayout > .fixed-row { flex: 0 0 auto; }
+    #selectorPlotArea { flex: 1 1 0; min-height: 180px; overflow: hidden; }  /* keep plotly layers from painting over the controls */
+    #selectorPlotArea > div { height: 100%; }   /* wrapper div plotly's to_html puts around the plot */
+    #selectorImages { flex: 1.2 1 0; min-height: 150px; }
+    #selectorImages svg { display: block; width: 100%; height: 100%; }
+    #selectorCounts [data-state] { cursor: default; }
+</style>
+
+<div id="selectorLayout">
+<div class="fixed-row">
 <span class="fw-bold">Description: </span>
 <span class="fw-light">{{selector.description}}</span>
+</div>
 
+<div id="selectorPlotArea">
 {{graph|safe}}
-<div class="d-flex flex-row justify-content-between align-items-center">
-    <form method="post" class="col-10">
-    {% csrf_token %}
-        <div class="row align-items-center my-1">
-            <div class="col-8">
+</div>
+<div class="fixed-row pt-2 pb-1">
+    <div class="d-flex flex-row align-items-center gap-3">
+        <form method="post" class="d-flex flex-row align-items-center gap-3 flex-grow-1">
+        {% csrf_token %}
+            <div class="flex-grow-1">
             {% include 'two_way_slider.html' with initial_limits=initial_limits values_range=values_range %}
             </div>
             {% url 'save_selector_limits' grid_id selector.name as save_url%}
-
-
-            <div class="col">
+            <div class="flex-shrink-0">
             {% with  url=save_url param1="sliderValue1" param2="sliderValue2"%}
             {% include 'save_button.html' with apply_to="grid" inner_html="Save" tooltip="Save for the current grid" message="Saving parameter for the current grid"%}
                 <span class="mx-1"></span>
             {% include 'save_button.html' with apply_to="grid_type" inner_html="Save to Mesh Type" tooltip="Save and apply for all the grids with the same Mesh Material" message="Saving parameters to the same Mesh Material"%}
             {% endwith %}
-            
             </div>
-            
-        </div>
-    </form>
-    <div id="btnResult" class="col-2 mx-1"></div>
+        </form>
+        <div id="btnResult" class="flex-shrink-0"></div>
+    </div>
+    <!-- Hover a count to highlight those holes on the plot -->
+    <div class="small mt-1" id="selectorCounts"></div>
 </div>
 
 
-<div class="d-flex flex-row">
+<div id="selectorImages" class="d-flex flex-row">
     {% for im in selector_image %}
-    <div class="col-4">
+    <div class="col-4 h-100">
     {{im|safe}}
     </div>
     {% endfor %}
-    </div>
+</div>
+</div>
 {% endblock %}
 
 
