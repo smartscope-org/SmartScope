@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% block title %}Training sets{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+    <div class="d-flex align-items-center mb-3">
+        <h3 class="mb-0"><i class="bi bi-bounding-box-circles"></i> Training sets</h3>
+        <button class="btn btn-primary btn-sm ms-auto" data-bs-toggle="modal" data-bs-target="#newSetModal"><i class="bi bi-plus-lg"></i> New training set</button>
+    </div>
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+    {% if sets %}
+    <table class="table table-hover align-middle">
+        <thead><tr><th>Name</th><th>Task</th><th class="text-end">Images</th><th class="text-end">Done</th><th class="text-end">Annotations</th><th>Created by</th><th>Updated</th></tr></thead>
+        <tbody>
+        {% for s in sets %}
+        <tr style="cursor: pointer" onclick="window.location='{% url 'training-set-detail' set_id=s.pk %}'">
+            <td><a href="{% url 'training-set-detail' set_id=s.pk %}">{{ s.name }}</a><div class="small text-muted">{{ s.description|truncatechars:80 }}</div></td>
+            <td><span class="badge bg-light text-dark border">{{ s.get_task_type_display }}</span></td>
+            <td class="text-end">{{ s.image_count }}</td>
+            <td class="text-end">{{ s.done_count }}</td>
+            <td class="text-end">{{ s.annotation_count }}</td>
+            <td>{{ s.created_by|default:'—' }}</td>
+            <td>{{ s.updated_at|date:'Y-m-d H:i' }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="text-muted">
+        No training sets yet. Create one here, or use the <i class="bi bi-bounding-box"></i> button on an atlas, square or hole card in a report.
+    </div>
+    {% endif %}
+</div>
+
+<div class="modal fade" id="newSetModal" tabindex="-1">
+    <div class="modal-dialog">
+        <form class="modal-content" method="post">
+            {% csrf_token %}
+            <div class="modal-header py-2"><h5 class="modal-title">New training set</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="mb-2"><label class="form-label">Name</label><input class="form-control" name="name" required></div>
+                <div class="mb-2"><label class="form-label">Task</label>
+                    <select class="form-select" name="task_type">{% for value, label in task_types %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+                </div>
+                <div class="mb-2"><label class="form-label">Classes</label><input class="form-control" name="classes" placeholder="Comma separated, e.g. good, bad"><div class="form-text">Defaults to a single "target" class. Classes can be edited later.</div></div>
+                <div class="mb-2"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="2"></textarea></div>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary btn-sm">Create</button></div>
+        </form>
+    </div>
+</div>
+{% endblock %}

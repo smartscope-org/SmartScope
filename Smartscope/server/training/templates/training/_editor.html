@@ -1,0 +1,33 @@
+{% load static %}
+<div class="training-annotator flex-grow-1"
+     data-image-id="{{ image.pk }}"
+     data-set-id="{{ training_set.pk }}"
+     data-api-base="{{ api_base }}"
+     data-status-choices="{{ status_choices_json }}"
+     {% if prev_id %}data-prev-url="{% url 'training-annotate' image_id=prev_id %}"{% endif %}
+     {% if next_id %}data-next-url="{% url 'training-annotate' image_id=next_id %}"{% endif %}></div>
+<script>
+(function () {
+    function loadScript(src, ready) {
+        if (ready()) return Promise.resolve()
+        return new Promise(function (resolve, reject) {
+            var existing = document.querySelector('script[data-training-src="' + src + '"]')
+            var s = existing || document.createElement('script')
+            s.addEventListener('load', resolve)
+            s.addEventListener('error', reject)
+            if (!existing) { s.src = src; s.dataset.trainingSrc = src; document.head.appendChild(s) }
+        })
+    }
+    if (!document.querySelector('link[data-training-css]')) {
+        var link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = "{% static 'training/annotator.css' %}"
+        link.dataset.trainingCss = '1'
+        document.head.appendChild(link)
+    }
+    loadScript("{% static 'image_interactions.js' %}", function () { return typeof initZoomPan === 'function' })
+        .then(function () { return loadScript("{% static 'training/annotator.js' %}", function () { return !!window.TrainingAnnotator }) })
+        .then(function () { window.TrainingAnnotator.initAll() })
+        .catch(function (err) { console.error('Could not load the training annotator', err) })
+})()
+</script>

@@ -1,0 +1,17 @@
+<div id="trainingOverlay" class="position-absolute top-0 end-0 bg-white h-100 border-start px-2 d-flex flex-column">
+    <div class="d-flex flex-row justify-content-between align-items-center">
+        <h5 class="pt-2 mb-1">
+            <i class="bi bi-bounding-box-circles"></i>
+            {{ training_set.name }} <small class="text-muted">· {{ image.source_name }}</small>
+        </h5>
+        <div class="d-flex gap-1">
+            <a class="btn btn-sm btn-light" href="{% url 'training-set-detail' set_id=training_set.pk %}" target="_blank"
+               title="Open the training set browser in a new tab"><i class="bi bi-box-arrow-up-right"></i></a>
+            <button class="btn btn-light" type="button" title="Close"
+                    onclick="var root = document.querySelector('#trainingOverlay .training-annotator'), a = root && root.trainingAnnotator; if (!a || a.confirmDiscard()) { if (a) a.detach(); document.getElementById('trainingOverlay').remove() }">
+                <i class="bi bi-x-circle"></i>
+            </button>
+        </div>
+    </div>
+    {% include 'training/_editor.html' %}
+</div>

@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Annotate {{ image.source_name }} · {{ training_set.name }}{% endblock %}
+{% block content %}
+<div class="ta-page d-flex flex-row w-100">
+    <div class="ta-strip border-end bg-light d-flex flex-column">
+        <div class="p-2 border-bottom">
+            <a href="{% url 'training-set-detail' set_id=training_set.pk %}" class="small"><i class="bi bi-arrow-left"></i> {{ training_set.name }}</a>
+            <div class="small text-muted">Image {{ position }} of {{ total }}</div>
+        </div>
+        <div class="list-group list-group-flush small">
+            {% for id, name, level, status in siblings %}
+            <a href="{% url 'training-annotate' image_id=id %}" class="list-group-item list-group-item-action py-1 {% if id == image.pk %}active{% endif %}"
+               onclick="var r = document.querySelector('.training-annotator'), a = r && r.trainingAnnotator; if (a && !a.confirmDiscard()) return false; if (a) a.dirty = false">
+                <span class="badge {% if status == 'done' %}bg-success{% elif status == 'in_progress' %}bg-warning text-dark{% else %}bg-secondary{% endif %} me-1">&nbsp;</span>
+                {{ name|default:id }} <span class="text-muted">· {{ level }}</span>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    <div class="flex-grow-1 d-flex flex-column px-2 min-width-0" style="min-width: 0;">
+        {% include 'training/_editor.html' %}
+    </div>
+</div>
+{% endblock %}

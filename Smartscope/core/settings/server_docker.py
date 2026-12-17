@@ -55,7 +55,9 @@ else:
     AUTOSCREENSTORAGE = None
 
 TAGS_FEATURE_FLAG = eval(os.getenv('TAGS_FEATURE_FLAG', 'False'))
-TRAINING_ANNOTATOR_FEATURE_FLAG = eval(os.getenv('TRAINING_FEATURE_FLAG', 'False'))
+# TRAINING_FEATURE_FLAG is the old name of the variable, still accepted.
+TRAINING_ANNOTATOR_FEATURE_FLAG = eval(os.getenv('TRAINING_ANNOTATOR_FEATURE_FLAG', os.getenv('TRAINING_FEATURE_FLAG', 'False')))
+TRAINING_DATA_ROOT = os.getenv('TRAINING_DATA_ROOT', '/mnt/data/training_data')
 
 INSTALLED_APPS = [
     'daphne',
@@ -74,7 +76,7 @@ INSTALLED_APPS = [
     'Smartscope.core.settings.apps.Frontend',
     'Smartscope.core.settings.apps.API',
     'Smartscope.server.selector_viewer',
-    'Smartscope.server.annotator',
+    'Smartscope.server.training',
     'Smartscope.sim_siam',
     'Smartscope.server.management_tab'
 ]

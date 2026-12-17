@@ -1,0 +1,37 @@
+.training-annotator { display: flex; flex-direction: column; min-height: 0; }
+.ta-editor { min-height: 0; }
+.ta-toolbar .btn-group .btn.active { background: #212529; color: #fff; }
+.ta-boxsize { width: auto; flex-wrap: nowrap; }
+.ta-boxsize input { width: 5.5rem; }
+.ta-boxsize.ta-dim { opacity: .55; }
+.ta-class-btn { border: 1px solid #dee2e6; background: #fff; }
+.ta-class-btn.active { border-color: #212529; box-shadow: 0 0 0 2px rgba(33, 37, 41, .25); font-weight: 600; }
+.ta-class-btn kbd { font-size: .7em; padding: .05rem .3rem; }
+.ta-swatch { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: .3rem; vertical-align: -1px; }
+.ta-canvas { min-height: 300px; background: #111; overflow: hidden; }
+.ta-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
+.ta-canvas svg[data-tool="fixed"], .ta-canvas svg[data-tool="box"], .ta-canvas svg[data-tool="polygon"] { cursor: crosshair; }
+.ta-canvas svg.ta-panning { cursor: grab; }
+.ta-shape { fill-opacity: .12; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.ta-shape:hover { fill-opacity: .25; }
+.ta-shape.ta-selected { fill-opacity: .3; stroke-width: 3; stroke-dasharray: 6 3; }
+.ta-handle { fill: #fff; stroke: #212529; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
+.ta-preview { fill: none; stroke-width: 2; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.ta-vertex { fill: #fff; stroke: #212529; stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
+.ta-vertex.ta-first { fill: #ffc107; }
+.ta-overlay { pointer-events: none; }
+
+/* Overlay inside the report */
+#trainingOverlay { width: 85%; z-index: 1070; }
+#trainingOverlay .training-annotator { height: calc(100% - 3.5rem); }
+
+/* Full page editor */
+.ta-page { height: 100vh; }
+.ta-page .ta-strip { width: 220px; overflow-y: auto; }
+.ta-page .ta-strip a.active { font-weight: 600; background: #e9ecef; }
+
+/* Thumbnails */
+.ta-thumb { position: relative; background: #111; aspect-ratio: 1 / 1; overflow: hidden; }
+.ta-thumb img, .ta-thumb svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ta-thumb img { object-fit: fill; }
+.ta-thumb svg rect, .ta-thumb svg polygon { fill-opacity: .15; stroke-width: 1.5; vector-effect: non-scaling-stroke; }

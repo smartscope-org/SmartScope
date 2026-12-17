@@ -33,6 +33,14 @@
                 <span style="font-size: 16px; font-weight: 200;">S</span>
             </a>
         </li>
+        {% if TRAINING_ANNOTATOR_FEATURE_FLAG %}
+        <li class="list-group-item p-1" data-bs-toggle="tooltip" title="Training sets">
+            <a href="{% url 'training-sets' %}" id="trainingSets"
+                class="btn btn-sm btn-outline-light {% if request.resolver_match.url_name|slice:':9' == 'training-' %}active{% endif %}">
+                <i class="bi bi-bounding-box-circles"></i>
+            </a>
+        </li>
+        {% endif %}
     </ul>
     <ul class="list-group px-0 mt-auto">
         <li class="list-group-item p-1 d-flex justify-content-center">

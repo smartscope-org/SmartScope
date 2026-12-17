@@ -1,0 +1,169 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}{{ training_set.name }} · Training sets{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'training/annotator.css' %}">
+<div class="container-fluid py-3" id="trainingSetPage" data-api-base="{% url 'training-set-list' %}" data-set-id="{{ training_set.pk }}">
+    <div class="d-flex align-items-start mb-2 gap-2">
+        <div>
+            <a href="{% url 'training-sets' %}" class="small"><i class="bi bi-arrow-left"></i> Training sets</a>
+            <h3 class="mb-0">{{ training_set.name }}
+                <span class="badge bg-light text-dark border fs-6 align-middle">{{ training_set.get_task_type_display }}</span></h3>
+            <div class="text-muted small">
+                {{ training_set.image_count }} images · {{ training_set.done_count }} done · {{ training_set.annotation_count }} annotations
+                {% if training_set.created_by %}· created by {{ training_set.created_by }}{% endif %} · updated {{ training_set.updated_at|date:'Y-m-d H:i' }}
+            </div>
+            {% if training_set.description %}<p class="mb-0 mt-1">{{ training_set.description }}</p>{% endif %}
+        </div>
+        <div class="ms-auto d-flex gap-1">
+            <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editSetModal"><i class="bi bi-pencil"></i> Edit</button>
+            <button class="btn btn-sm btn-outline-danger" onclick="trainingPage.deleteSet()"><i class="bi bi-trash"></i> Delete</button>
+        </div>
+    </div>
+    <div id="trainingPageMessage"></div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link {% if active_tab == 'images' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tabImages" type="button">Images</button></li>
+        <li class="nav-item"><button class="nav-link {% if active_tab == 'classes' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tabClasses" type="button">Classes <span class="badge bg-secondary">{{ classes|length }}</span></button></li>
+        <li class="nav-item"><button class="nav-link {% if active_tab == 'train' %}active{% endif %}" data-bs-toggle="tab" data-bs-target="#tabTrain" type="button">Train</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <!-- Images -->
+        <div class="tab-pane fade {% if active_tab == 'images' %}show active{% endif %}" id="tabImages">
+            <form class="d-flex gap-2 mb-3 align-items-center" method="get">
+                <input type="hidden" name="tab" value="images">
+                <select class="form-select form-select-sm w-auto" name="status" onchange="this.form.submit()">
+                    <option value="">All statuses</option>
+                    {% for value, label in status_choices %}<option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <select class="form-select form-select-sm w-auto" name="level" onchange="this.form.submit()">
+                    <option value="">All levels</option>
+                    {% for value, label in level_choices %}<option value="{{ value }}" {% if level_filter == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <span class="small text-muted">{{ image_rows|length }} shown</span>
+            </form>
+            {% if image_rows %}
+            <div class="row row-cols-2 row-cols-md-4 row-cols-xl-6 g-3">
+                {% for row in image_rows %}{% with image=row.image %}
+                <div class="col" id="trainingImage{{ image.pk }}">
+                    <div class="card h-100">
+                        <a href="{% url 'training-annotate' image_id=image.pk %}" class="ta-thumb d-block" style="aspect-ratio: {{ image.shape_y }} / {{ image.shape_x }}" title="Annotate">
+                            <img src="{% url 'training-image-file' pk=image.pk %}" loading="lazy" alt="{{ image.source_name }}">
+                            <svg viewBox="0 0 1 1" preserveAspectRatio="none">
+                                {% for s in row.shapes %}
+                                {% if s.kind == 'box' %}<rect x="{{ s.x }}" y="{{ s.y }}" width="{{ s.w }}" height="{{ s.h }}" stroke="{{ s.color }}" fill="{{ s.color }}"/>
+                                {% else %}<polygon points="{{ s.points }}" stroke="{{ s.color }}" fill="{{ s.color }}"/>{% endif %}
+                                {% endfor %}
+                            </svg>
+                        </a>
+                        <div class="card-body p-2 small">
+                            <div class="d-flex align-items-center gap-1">
+                                <span class="badge {% if image.status == 'done' %}bg-success{% elif image.status == 'in_progress' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ image.get_status_display }}</span>
+                                <span class="badge bg-light text-dark border">{{ image.source_level }}</span>
+                                <span class="ms-auto">{{ image.annotation_count }} <i class="bi bi-bounding-box"></i></span>
+                            </div>
+                            <div class="text-truncate mt-1" title="{{ image.source_name }}">{{ image.source_name }}</div>
+                            <div class="d-flex align-items-center mt-1">
+                                {% if row.report_url %}<a href="{{ row.report_url }}" class="text-truncate" title="Open the report of {{ image.grid.name }}"><i class="bi bi-box-arrow-up-right"></i> {{ image.grid.name }}</a>
+                                {% else %}<span class="text-muted">source grid unavailable</span>{% endif %}
+                                <button class="btn btn-sm btn-link text-danger ms-auto p-0" title="Remove from training set" onclick="trainingPage.deleteImage({{ image.pk }})"><i class="bi bi-trash"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% endwith %}{% endfor %}
+            </div>
+            {% else %}
+            <div class="text-muted">No images{% if status_filter or level_filter %} match these filters{% endif %}. Add images from a report with the <i class="bi bi-bounding-box"></i> button on atlas, square or hole cards.</div>
+            {% endif %}
+        </div>
+
+        <!-- Classes -->
+        <div class="tab-pane fade {% if active_tab == 'classes' %}show active{% endif %}" id="tabClasses">
+            <table class="table table-sm align-middle" style="max-width: 900px">
+                <thead><tr><th style="width:6rem">Index</th><th>Name</th><th style="width:5rem">Color</th><th style="width:11rem">Default box (µm)</th><th class="text-end" style="width:7rem">Annotations</th><th style="width:7rem"></th></tr></thead>
+                <tbody>
+                {% for c in classes %}
+                <tr data-class-id="{{ c.pk }}">
+                    <td><input class="form-control form-control-sm" type="number" min="0" name="index" value="{{ c.index }}"></td>
+                    <td><input class="form-control form-control-sm" name="name" value="{{ c.name }}"></td>
+                    <td><input class="form-control form-control-sm form-control-color" type="color" name="color" value="{{ c.color }}"></td>
+                    <td><input class="form-control form-control-sm" type="number" min="0" step="any" name="default_box_um" value="{{ c.default_box_um|default_if_none:'' }}"></td>
+                    <td class="text-end">{{ c.usage }}</td>
+                    <td class="text-end">
+                        <button class="btn btn-sm btn-outline-primary" title="Save" onclick="trainingPage.saveClass(this)"><i class="bi bi-check-lg"></i></button>
+                        <button class="btn btn-sm btn-outline-danger" onclick="trainingPage.deleteClass(this)" {% if c.usage %}disabled title="Used by {{ c.usage }} annotations"{% else %}title="Delete"{% endif %}><i class="bi bi-trash"></i></button>
+                    </td>
+                </tr>
+                {% endfor %}
+                <tr data-class-id="">
+                    <td><input class="form-control form-control-sm" type="number" min="0" name="index" value="{{ classes|length }}"></td>
+                    <td><input class="form-control form-control-sm" name="name" placeholder="New class name"></td>
+                    <td><input class="form-control form-control-sm form-control-color" type="color" name="color" value="#6f42c1"></td>
+                    <td><input class="form-control form-control-sm" type="number" min="0" step="any" name="default_box_um"></td>
+                    <td></td>
+                    <td class="text-end"><button class="btn btn-sm btn-primary" onclick="trainingPage.saveClass(this)"><i class="bi bi-plus-lg"></i> Add</button></td>
+                </tr>
+                </tbody>
+            </table>
+            <p class="small text-muted">The index is the class id written to YOLO labels and mask values. The default box size prefills the fixed-size box tool when the class is selected.</p>
+        </div>
+
+        <!-- Train -->
+        <div class="tab-pane fade {% if active_tab == 'train' %}show active{% endif %}" id="tabTrain">
+            <div class="alert alert-info py-2" style="max-width: 900px">
+                <i class="bi bi-info-circle"></i> The training backend is not available yet. Starting a run records it as a placeholder with the chosen parameters.
+            </div>
+            <form id="trainForm" class="row g-2 mb-4" style="max-width: 900px" onsubmit="trainingPage.startRun(event)">
+                <div class="col-md-4"><label class="form-label small">Model</label>
+                    <select class="form-select form-select-sm" name="model_type">
+                        {% for value, label in model_types %}<option value="{{ value }}" {% if training_set.task_type == 'segmentation' and value == 'unet' or training_set.task_type == 'detection' and value == 'yolo' %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2"><label class="form-label small">Epochs</label><input class="form-control form-control-sm" type="number" name="epochs" value="100" min="1"></div>
+                <div class="col-md-2"><label class="form-label small">Image size</label><input class="form-control form-control-sm" type="number" name="image_size" value="1024" min="32" step="32"></div>
+                <div class="col-md-2"><label class="form-label small">Batch size</label><input class="form-control form-control-sm" type="number" name="batch_size" value="8" min="1"></div>
+                <div class="col-md-2"><label class="form-label small">Validation %</label><input class="form-control form-control-sm" type="number" name="val_split" value="20" min="0" max="90"></div>
+                <div class="col-md-6 form-check ms-1">
+                    <input class="form-check-input" type="checkbox" name="only_done" id="trainOnlyDone" checked>
+                    <label class="form-check-label small" for="trainOnlyDone">Only use images marked done ({{ training_set.done_count }} of {{ training_set.image_count }})</label>
+                </div>
+                <div class="col-12"><button class="btn btn-primary btn-sm"><i class="bi bi-play-fill"></i> Start training</button></div>
+            </form>
+            <h6>Runs</h6>
+            {% if runs %}
+            <table class="table table-sm" style="max-width: 900px">
+                <thead><tr><th>#</th><th>Model</th><th>Status</th><th>Parameters</th><th>By</th><th>Created</th></tr></thead>
+                <tbody>
+                {% for run in runs %}
+                <tr title="{{ run.log }}"><td>{{ run.pk }}</td><td>{{ run.get_model_type_display }}</td><td><span class="badge bg-secondary">{{ run.get_status_display }}</span></td>
+                    <td class="small font-monospace">{% for k, v in run.params.items %}{{ k }}={{ v }} {% endfor %}</td>
+                    <td>{{ run.created_by|default:'—' }}</td><td>{{ run.created_at|date:'Y-m-d H:i' }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            {% else %}<div class="text-muted small">No runs yet.</div>{% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="editSetModal" tabindex="-1">
+    <div class="modal-dialog">
+        <form class="modal-content" onsubmit="trainingPage.saveSet(event)">
+            <div class="modal-header py-2"><h5 class="modal-title">Edit training set</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="mb-2"><label class="form-label">Name</label><input class="form-control" name="name" value="{{ training_set.name }}" required></div>
+                <div class="mb-2"><label class="form-label">Task</label>
+                    <select class="form-select" name="task_type">{% for value, label in task_types %}<option value="{{ value }}" {% if value == training_set.task_type %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+                </div>
+                <div class="mb-2"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="3">{{ training_set.description }}</textarea></div>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary btn-sm">Save</button></div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+{% block script %}
+<script src="{% static 'training/training_pages.js' %}"></script>
+{% endblock %}

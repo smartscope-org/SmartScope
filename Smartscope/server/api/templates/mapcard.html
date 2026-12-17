@@ -43,14 +43,11 @@
                 <ul class="navbar-nav w-100 justify-content-between">
                     {% if TRAINING_ANNOTATOR_FEATURE_FLAG %}
                     <li class="nav-item d-flex align-items-center">
-                        <a hx-get="{% url 'annotator_view' grid_id=instance.grid_id.pk maglevel=instance.prefix_lower %}" 
-                        hx-trigger="mousedown" class="nav-link"
-                        hx-on--before-request="createHTMXloadingMessage(event, 'Loading selector viewer')"
-                        hx-on--after-request="processHTMXloadingMessage(event)"
-                        hx-target="closest .report-pane" 
-                        hx-swap="beforeend"
-                        data-bs-toggle="tooltip" data-bs-placement="top" title="Annotate data for training"><i
-                            class="bi bi-bucket"></i></a>
+                        <a href="#" role="button" class="nav-link"
+                        data-url="{% url 'training-add-from-report' level=instance.prefix_lower pk=instance.pk %}"
+                        onclick="event.preventDefault(); bootstrap.Modal.getOrCreateInstance(document.getElementById('modalShell')).show(); htmx.ajax('GET', this.dataset.url, {target: '#modalShell', swap: 'innerHTML'})"
+                        data-bs-toggle="tooltip" data-bs-placement="top" title="Add this image to a training set and annotate it"><i
+                            class="bi bi-bounding-box"></i></a>
                     </li>
                     {% if instance.targets_prefix == 'hole' %}<li class="nav-divider" aria-hidden="true"></li>{% endif %}
                     {% endif %}

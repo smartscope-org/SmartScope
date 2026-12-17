@@ -1,0 +1,49 @@
+{% extends 'general/base_modal_content.html' %}
+{% block modal_body %}
+<form hx-post="{% url 'training-add-from-report' level=level pk=source.pk %}"
+      hx-target="closest .report-pane" hx-swap="beforeend"
+      hx-on::before-swap="if (event.detail.xhr.getResponseHeader('HX-Trigger')) { var o = document.getElementById('trainingOverlay'); if (o) o.remove() }"
+      hx-on::after-request="if (event.detail.successful && event.detail.xhr.getResponseHeader('HX-Trigger')) { var m = bootstrap.Modal.getInstance(document.getElementById('modalShell')); if (m) m.hide() }">
+    {% if error %}<div class="alert alert-danger py-2">{{ error }}</div>{% endif %}
+    {% if not has_pixel_size %}
+    <div class="alert alert-warning py-2 small">This image has no pixel size recorded: the fixed-size box tool will be unavailable.</div>
+    {% endif %}
+    <p class="small text-muted mb-2">
+        A copy of the image is stored with the training set. If the image is already in the set, it opens for editing.
+    </p>
+    <div class="list-group mb-3">
+        {% for s in sets %}
+        <label class="list-group-item d-flex align-items-center gap-2">
+            <input class="form-check-input" type="radio" name="training_set" value="{{ s.pk }}"
+                   {% if data.training_set == s.pk|stringformat:'s' or forloop.first and not data.training_set %}checked{% endif %}>
+            <span class="flex-grow-1">
+                <strong>{{ s.name }}</strong>
+                <span class="badge bg-light text-dark border">{{ s.get_task_type_display }}</span>
+                {% if s.pk in in_sets %}<span class="badge bg-info text-dark">already contains this image</span>{% endif %}
+            </span>
+            <span class="small text-muted">{{ s.image_count }} images</span>
+        </label>
+        {% endfor %}
+        <label class="list-group-item">
+            <div class="d-flex align-items-center gap-2">
+                <input class="form-check-input" type="radio" name="training_set" value="new" id="trainingNewSetRadio"
+                       {% if data.training_set == 'new' or not sets %}checked{% endif %}>
+                <strong>New training set</strong>
+            </div>
+            <div class="row g-2 mt-1" onfocusin="document.getElementById('trainingNewSetRadio').checked = true">
+                <div class="col-7"><input class="form-control form-control-sm" name="name" placeholder="Name" value="{{ data.name|default:'' }}"></div>
+                <div class="col-5">
+                    <select class="form-select form-select-sm" name="task_type">
+                        {% for value, label in task_types %}<option value="{{ value }}" {% if data.task_type == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-12"><input class="form-control form-control-sm" name="classes" placeholder="Classes, comma separated (e.g. good, bad, contaminated)" value="{{ data.classes|default:'' }}"></div>
+            </div>
+        </label>
+    </div>
+    <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-bounding-box"></i> Add and annotate</button>
+    </div>
+</form>
+{% endblock %}
