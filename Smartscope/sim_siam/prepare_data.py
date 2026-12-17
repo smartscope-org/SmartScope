@@ -46,7 +46,9 @@ def sim_siam_prepare_data(mag_level:Literal['square','hole'],grid_id_list:List[s
             item_sizes_microns.append(hole_size * extract_size_factor)
         if len(set(item_sizes_microns)) > 1:
             raise ValueError(f"All holes must have the same size, but found different sizes: {set(item_sizes_microns)}")
-        filepath_attr = 'raw_mrc'
+        # 'mrc' resolves to the stitched montage in the square directory for tilesets
+        # and falls back to raw/ for single images. Finder coordinates are in that frame.
+        filepath_attr = 'mrc'
         extract_size_pixel = 50
 
     item_size_microns = item_sizes_microns[0]
@@ -67,6 +69,11 @@ def sim_siam_prepare_data(mag_level:Literal['square','hole'],grid_id_list:List[s
             print(f'Binned image not found, creating {resized_image_path}')
             with mrcfile.open(image) as mrc:
                 img = mrc.data
+            if img.ndim == 3 and img.shape[0] == 1:
+                img = img[0]
+            if img.ndim != 2:
+                raise ValueError(f'Expected a 2D image for {item.pk} but {image} has shape {img.shape}. '
+                                 'Tilesets must be stitched before SimSiam data preparation.')
             new_height = max(1, int(round(img.shape[0] / binning_factor)))
             img = convert_to_png(img, height=new_height, normalization=auto_contrast)
             cv2.imwrite(resized_image_path, img)
