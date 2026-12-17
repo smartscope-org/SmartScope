@@ -96,18 +96,38 @@ class Calibration:
 def fit_calibration(logits: np.ndarray, labels: np.ndarray, prior: np.ndarray,
                     l2: float = 1.0, n_iter: int = 50) -> Tuple[np.ndarray, float]:
     """Penalised logistic regression of labels on probe logits, by Newton's method.
-    The slopes are shrunk towards ``prior``; the intercept is (almost) free."""
+    The slopes are shrunk towards ``prior``; the intercept is (almost) free.
+
+    Each Newton step is halved until it lowers the penalised loss (backtracking line search).
+    Plain Newton steps can overshoot and diverge when the probe logits are large and the labels
+    barely follow them, e.g. an intercept of 4e6 that made every hole P(good) = 1."""
     X = np.column_stack([logits, np.ones(len(logits))])
     target = np.append(prior, 0.0)
     penalty = np.append(np.full(len(prior), l2), 1e-6)
+
+    def loss(theta):
+        z = X @ theta
+        # -log likelihood written with logaddexp so large |z| doesn't overflow
+        return np.sum(np.logaddexp(0.0, z) - labels * z) + 0.5 * np.sum(penalty * (theta - target) ** 2)
+
     theta = target.copy()
+    current = loss(theta)
     for _ in range(n_iter):
         p = _sigmoid(X @ theta)
         grad = X.T @ (p - labels) + penalty * (theta - target)
         hessian = (X * (p * (1 - p))[:, None]).T @ X + np.diag(penalty)
         step = np.linalg.solve(hessian, grad)
-        theta -= step
-        if np.abs(step).max() < 1e-8:
+        scale = 1.0
+        while scale > 1e-10:
+            candidate = theta - scale * step
+            new = loss(candidate)
+            if new <= current:
+                break
+            scale /= 2
+        else:
+            break  # no step lowers the loss: at the optimum (to numerical precision)
+        theta, current = candidate, new
+        if np.abs(scale * step).max() < 1e-8:
             break
     return theta[:-1], float(theta[-1])
 

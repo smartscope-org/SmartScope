@@ -13,7 +13,7 @@ from typing import List, Optional
 from Smartscope.core.data_manipulations import filter_targets, curation_labels, load_targets_with_labels
 from Smartscope.core.models import AutoloaderGrid, HoleModel, SquareModel, AtlasModel
 from Smartscope.core.selector_sorter import SelectorSorter, initialize_selector, save_selector_data, save_to_grid_type
-from Smartscope.core.settings.worker import PLUGINS_FACTORY
+from Smartscope.core.settings.worker import PLUGINS_FACTORY, CURATION_LABEL_METHODS
 from Smartscope.core.svg_plots import drawSelector
 from Smartscope.core.status import status
 from Smartscope.core.utils.plot_utils import apply_default_style
@@ -129,13 +129,233 @@ def selector_view(request, grid_id, selector, maglevel='square'):
     context['others_rejected'] = others_rejected
     context['curation'] = curation
     context['graph'] = plot_scatter_selector(selector_sorter, others_rejected, curation)
+    # Proximity score on the full SimSiam embedding, against the curated targets and the ones the other
+    # filters reject: independent of this selector's limits, so it shows what the selector keeps or cuts.
+    mag_level = 'square' if maglevel is AtlasModel else 'hole'
+    emb_version, _, emb_scores = embedding_proximity(
+        grid, [t.pk for t in targets], mag_level, list(map(reference_group, curation, others_rejected)))
+    context['has_embedding_scores'] = any(v is not None for v in emb_scores)
+    context['embedding_scores'] = emb_scores
     context['selector_image'], drawn_pks = draw_selector_image(selector, grid, maglevel)
     # Keyed by target pk, for colouring the square images (their rectangles carry the pk as id).
     # Only the targets drawn in those images are needed.
     drawn_pks = set(drawn_pks)
-    context['target_state_by_id'] = {str(t.pk): [r, c] for t, r, c in zip(targets, others_rejected, curation) if t.pk in drawn_pks}
+    context['target_state_by_id'] = {str(t.pk): [r, c, e] for t, r, c, e in zip(targets, others_rejected, curation, emb_scores)
+                                     if t.pk in drawn_pks}
     return TemplateResponse(request, 'selector_view.html', context)
 
+
+
+UNPREDICTED_COLOR = '#b0b0b0'
+
+
+def umap_coordinates(grid:AutoloaderGrid, pks:List[str], mag_level:str='hole'):
+    """2D UMAP position of each target (mag_level 'hole' or 'square') from the last SimSiam clustering,
+    as two lists aligned with pks (None for targets embedded after that clustering, or with no UMAP)."""
+    from Smartscope.sim_siam.plugin import SimSiamEmbedding
+    try:
+        clusters = SimSiamEmbedding().load_clusters(grid, mag_level, columns=['umap'])
+    except Exception:
+        logger.exception(f'Could not read the SimSiam UMAP for grid {grid.grid_id}')
+        clusters = None
+    umap_by_pk = {} if clusters is None else clusters['umap'].to_dict()
+    xs, ys = [], []
+    for pk in pks:
+        point = umap_by_pk.get(pk)
+        if point is None or not hasattr(point, '__len__') or len(point) != 2:  # a few-holes clustering stores 0
+            xs.append(None); ys.append(None)
+        else:
+            xs.append(round(float(point[0]), 3)); ys.append(round(float(point[1]), 3))
+    return xs, ys
+
+
+# UMAP groups, in trace order. The page fills the traces (umap_view.html), so it can show only the
+# completed targets and move a target to its group when it is curated from the plot.
+UMAP_GROUPS = [
+    # Coloured on the page by the proximity score (RdYlGn), grey when there is nothing to score against.
+    ('unpredicted', 'Unpredicted', dict(color=UNPREDICTED_COLOR, size=5, colorscale='RdYlGn', cmin=0, cmax=1,
+                                        showscale=False,
+                                        colorbar=dict(title=dict(text='Score', side='right'), thickness=12,
+                                                      tickvals=[0, 0.5, 1],
+                                                      ticktext=['Near bad', 'Equidistant', 'Near good']))),
+    ('rejected', 'Rejected by the selection', dict(color=BAD_COLOR, size=5)),
+    ('good', 'Curated good', dict(color=GOOD_COLOR, size=12, symbol='diamond', line=dict(color='black', width=1.5))),
+    ('bad', 'Curated bad', dict(color=BAD_COLOR, size=12, symbol='diamond', line=dict(color='black', width=1.5))),
+]
+
+
+def plot_umap():
+    """Empty UMAP figure: one trace per group of UMAP_GROUPS (legend shows counts and toggles each
+    group), filled by the page script."""
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    for key, name, marker in UMAP_GROUPS:
+        fig.add_trace(go.Scattergl(x=[], y=[], mode='markers', name=name, hoverinfo='text', marker=marker))
+    fig.update_layout(xaxis_title='UMAP 1', yaxis_title='UMAP 2', showlegend=True)
+    fig = apply_default_style(fig)
+    fig.update_layout(margin=dict(r=110))  # room for the score colour bar
+    return fig.to_html(full_html=False, include_plotlyjs=False, config={'displayModeBar': False, 'responsive': True},
+                       default_height='100%', div_id='umapPlot')
+
+
+def completed_highmags(grid:AutoloaderGrid) -> dict:
+    """hole pk -> its completed high-mag ids, in shot order."""
+    from Smartscope.core.models import HighMagModel
+    shots = {}
+    for hole, hm in (HighMagModel.objects.filter(grid_id=grid, status=status.COMPLETED)
+                     .order_by('number').values_list('hole_id', 'hm_id')):
+        shots.setdefault(hole, []).append(hm)
+    return shots
+
+
+def curation_classes(method:str) -> dict:
+    """Curation class name (as the hole card's rating menu shows it) -> 'good' or 'bad'."""
+    classes = PLUGINS_FACTORY.get_plugin(method).classes
+    return {c.name: 'good' if c.value > 0 else 'bad' for c in classes.values()}
+
+
+_embeddings_cache = {}
+
+def normalized_embeddings(grid:AutoloaderGrid, mag_level:str='hole'):
+    """SimSiam embeddings of the grid's targets, L2-normalised (rows dot = cosine similarity), as
+    (version, pk -> row, float32 array), or None if the grid has none. Cached until the file changes;
+    version identifies the file so row numbers sent by a page can be checked against it."""
+    file = grid.directory / f'sim_siam_embeddings_{mag_level}.parquet.zip'
+    if not file.is_file():
+        return None
+    version = f'{file.stat().st_mtime_ns}'
+    key = (str(file), version)
+    if key not in _embeddings_cache:
+        import numpy as np
+        import pandas as pd
+        df = pd.read_parquet(file, columns=['embeddings'])
+        array = np.array(df['embeddings'].to_list(), dtype=np.float32)
+        norms = np.linalg.norm(array, axis=1, keepdims=True)
+        array /= np.where(norms > 0, norms, 1)
+        _embeddings_cache.clear()  # one grid at a time: a 14k x 2048 grid is ~115 MB
+        _embeddings_cache[key] = (version, {pk: i for i, pk in enumerate(df.index)}, array)
+    return _embeddings_cache[key]
+
+
+def reference_group(curation:Optional[str], rejected:bool) -> Optional[str]:
+    """Reference set of a target for the proximity score: 'good' (curated good), 'bad' (curated bad or
+    rejected), or None (to be scored)."""
+    if curation == 'good':
+        return 'good'
+    if curation == 'bad' or rejected:
+        return 'bad'
+    return None
+
+
+def nearest_cosine_distance(embeddings, query_rows, ref_rows, chunk=2048):
+    """Cosine distance from each query row to its nearest reference row."""
+    import numpy as np
+    refs = embeddings[ref_rows].T
+    nearest = np.empty(len(query_rows), dtype=np.float32)
+    for start in range(0, len(query_rows), chunk):
+        nearest[start:start + chunk] = (embeddings[query_rows[start:start + chunk]] @ refs).max(axis=1)
+    return np.clip(1 - nearest, 0, None)
+
+
+def proximity_scores(embeddings, query_rows, good_rows, bad_rows) -> List[Optional[float]]:
+    """d_bad / (d_good + d_bad) for each query row, with d the cosine distance to the nearest good / bad
+    row in the full embedding: 1 on a good one, 0 on a bad one. All None if either set is empty."""
+    import numpy as np
+    if len(good_rows) == 0 or len(bad_rows) == 0:
+        return [None] * len(query_rows)
+    query_rows = np.asarray(query_rows, dtype=int)
+    d_good = nearest_cosine_distance(embeddings, query_rows, np.asarray(good_rows, dtype=int))
+    d_bad = nearest_cosine_distance(embeddings, query_rows, np.asarray(bad_rows, dtype=int))
+    total = d_good + d_bad
+    scores = np.divide(d_bad, total, out=np.full_like(total, 0.5), where=total > 0)
+    return [round(float(v), 4) for v in scores]
+
+
+def embedding_proximity(grid:AutoloaderGrid, pks:List[str], mag_level:str, reference:List[Optional[str]]):
+    """Proximity score on the full embedding (proximity_scores) of each target whose reference is None,
+    against the targets marked 'good' / 'bad'. Returns (version, embedding row per target (-1 if none),
+    score per target (None for the references and targets with no embedding)); version is None if the
+    grid has no embeddings."""
+    loaded = normalized_embeddings(grid, mag_level)
+    if loaded is None:
+        return None, [-1] * len(pks), [None] * len(pks)
+    version, row_of, embeddings = loaded
+    rows = [row_of.get(pk, -1) for pk in pks]
+    query = [j for j, r in enumerate(rows) if r >= 0 and reference[j] is None]
+    scores = [None] * len(pks)
+    values = proximity_scores(embeddings, [rows[j] for j in query],
+                              [r for r, g in zip(rows, reference) if r >= 0 and g == 'good'],
+                              [r for r, g in zip(rows, reference) if r >= 0 and g == 'bad'])
+    for j, score in zip(query, values):
+        scores[j] = score
+    return version, rows, scores
+
+
+def umap_scores(request, grid_id, maglevel='square'):
+    """Proximity scores on the full embedding for the UMAP page, recomputed after a rating.
+    POST JSON {version, query, good, bad}: embedding rows (from the page). Returns {scores} aligned with
+    query, or 409 if the embeddings changed since the page was loaded."""
+    import json
+    from django.http import JsonResponse
+    if request.method != 'POST':
+        return HttpResponse('Method not allowed', status=405)
+    mag_level = 'square' if parse_maglevel(maglevel) is AtlasModel else 'hole'
+    loaded = normalized_embeddings(AutoloaderGrid.objects.get(grid_id=grid_id), mag_level)
+    data = json.loads(request.body)
+    if loaded is None or data.get('version') != loaded[0]:
+        return JsonResponse({'error': 'The embeddings changed: reload the UMAP.'}, status=409)
+    _, _, embeddings = loaded
+    rows = [data.get(k, []) for k in ('query', 'good', 'bad')]
+    if any(not all(isinstance(r, int) and 0 <= r < len(embeddings) for r in part) for part in rows):
+        return JsonResponse({'error': 'Invalid rows.'}, status=400)
+    return JsonResponse({'scores': proximity_scores(embeddings, *rows)})
+
+
+def umap_view(request, grid_id, maglevel='square'):
+    """The targets of a map on the SimSiam UMAP (last clustering), with the curated targets and the ones
+    the selection rejects highlighted. maglevel is the map's level, as for selector_view:
+    'square' shows its holes, 'atlas' its squares. A completed hole opens its high-mag card, to curate it."""
+    maglevel_name, maglevel = maglevel, parse_maglevel(maglevel)
+    mag_level, target_name = ('square', 'squares') if maglevel is AtlasModel else ('hole', 'holes')
+    grid = AutoloaderGrid.objects.get(grid_id=grid_id)
+    targets = load_targets_with_labels(maglevel.target_model(), grid_id)
+    pks = [t.pk for t in targets]
+    x, y = umap_coordinates(grid, pks, mag_level)
+    on_map = [i for i, v in enumerate(x) if v is not None]
+    context = dict(grid_id=grid_id, maglevel=maglevel_name, target_name=target_name)
+    if not on_map:
+        context['reason'] = f'No SimSiam UMAP for this grid yet: it needs a SimSiam clustering run on the {target_name}.'
+        return TemplateResponse(request, 'umap_view.html', context)
+    rejected = rejected_by_other_filters(grid, targets, '', maglevel)  # nothing excluded: the full selection
+    curated = target_curation(grid, targets, maglevel)
+    shots = completed_highmags(grid) if mag_level == 'hole' else {}
+    # Proximity scores on the full embedding, for the targets that are neither curated nor rejected.
+    emb_version, emb_rows, emb_scores = embedding_proximity(
+        grid, [pks[i] for i in on_map], mag_level, [reference_group(curated[i], rejected[i]) for i in on_map])
+    curation_method = CURATION_LABEL_METHODS[0]
+    points = dict(
+        pk=[pks[i] for i in on_map],
+        x=[x[i] for i in on_map],
+        y=[y[i] for i in on_map],
+        rejected=[bool(rejected[i]) for i in on_map],
+        curated=[curated[i] for i in on_map],
+        completed=[targets[i].status == status.COMPLETED for i in on_map],
+        shots=[shots.get(pks[i], []) for i in on_map],
+        emb_row=emb_rows,
+        emb_score=emb_scores,
+    )
+    context.update(
+        graph=plot_umap(),
+        points=points,
+        groups=[dict(key=key, name=name) for key, name, _ in UMAP_GROUPS],
+        curation_method=curation_method,
+        curation_classes=curation_classes(curation_method),
+        clickable=mag_level == 'hole',
+        emb_version=emb_version,
+        n_holes=len(pks),
+        n_off_map=len(pks) - len(on_map),
+    )
+    return TemplateResponse(request, 'umap_view.html', context)
 
 
 _PLOTLY_JS = None

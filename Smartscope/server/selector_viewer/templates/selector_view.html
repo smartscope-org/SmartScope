@@ -6,22 +6,7 @@
 
 
 {% block overlay_content %}
-<style>
-    /* Fill the overlay below its title: fixed-size rows keep their height, and the plot and the
-       example squares share the rest, so the whole panel fits the window and scales with it.
-       Change the flex-grow numbers to rebalance plot vs. images. */
-    #selectorLayout {
-        display: flex;
-        flex-direction: column;
-        height: calc(100% - 3.5rem);
-    }
-    #selectorLayout > .fixed-row { flex: 0 0 auto; }
-    #selectorPlotArea { flex: 1 1 0; min-height: 180px; overflow: hidden; }  /* keep plotly layers from painting over the controls */
-    #selectorPlotArea > div { height: 100%; }   /* wrapper div plotly's to_html puts around the plot */
-    #selectorImages { flex: 1.2 1 0; min-height: 150px; }
-    #selectorImages svg { display: block; width: 100%; height: 100%; }
-    #selectorCounts [data-state] { cursor: default; }
-</style>
+{% include 'viewer_layout.html' %}
 
 <div id="selectorLayout">
 <div class="fixed-row">
@@ -50,8 +35,22 @@
         </form>
         <div id="btnResult" class="flex-shrink-0"></div>
     </div>
-    <!-- Hover a count to highlight those holes on the plot -->
-    <div class="small mt-1" id="selectorCounts"></div>
+    <div class="d-flex flex-row flex-wrap align-items-center gap-3 small mt-1">
+        <!-- Hover a count to highlight those holes on the plot -->
+        <div id="selectorCounts"></div>
+        <div class="form-check form-switch mb-0"
+             title="{% if has_embedding_scores %}Color the not-curated targets by d_bad / (d_good + d_bad): cosine distance on the full SimSiam embedding to the nearest curated-good target and to the nearest curated-bad target or one rejected by the other filters{% else %}Needs SimSiam embeddings and at least one curated-good and one bad target{% endif %}">
+            <input class="form-check-input" type="checkbox" role="switch" id="selectorScoreColour"
+                   {% if not has_embedding_scores %}disabled{% endif %}>
+            <label class="form-check-label" for="selectorScoreColour">Color by embedding score</label>
+        </div>
+        <div id="selectorScoreLegend" class="d-none align-items-center gap-1">
+            <span>Near bad</span>
+            <span style="display:inline-block; width:8rem; height:0.7rem; border:1px solid #ccc;
+                         background: linear-gradient(to right, rgb(165,0,38), rgb(215,48,39), rgb(244,109,67), rgb(253,174,97), rgb(254,224,139), rgb(255,255,191), rgb(217,239,139), rgb(166,217,106), rgb(102,189,99), rgb(26,152,80), rgb(0,104,55));"></span>
+            <span>Near good</span>
+        </div>
+    </div>
 </div>
 
 

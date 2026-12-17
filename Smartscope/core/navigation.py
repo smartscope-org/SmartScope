@@ -1,4 +1,4 @@
-from typing import Optional, Iterable, Tuple
+from typing import Optional, Iterable, Tuple, Dict
 import json
 import logging
 import random
@@ -19,7 +19,7 @@ from Smartscope.core.models.hole import HoleModel as HoleModelClass
 from Smartscope.core.selector_sorter import initialize_selector
 from Smartscope.core.data_manipulations import curation_labels
 from Smartscope.core.settings.worker import SMARTSCOPE_CUSTOM_CONFIG, SMARTSCOPE_DEFAULT_CONFIG
-from Smartscope.core.quality_probe import load_probes, calibrate
+from Smartscope.core.quality_probe import load_probes, calibrate, Calibration
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +125,54 @@ def load_hole_embeddings(grid: AutoloaderGrid):
 
 
 @dataclass
+class QualityPredictions:
+    """Predicted P(good) for every hole of a grid that has a SimSiam embedding."""
+    index: Dict[str, int]          # hole pk -> row in p_good
+    p_good: np.ndarray
+    labels: Dict[str, int]         # curated hole labels used for calibration (1 good, 0 bad)
+    calibration: Optional[Calibration]
+    status: str                    # 'calibrated' | 'uncalibrated' | 'rejected'
+    message: str
+
+
+def hole_quality_predictions(grid: AutoloaderGrid) -> Tuple[Optional[QualityPredictions], str]:
+    """The quality probe(s) recalibrated on this grid's curated holes, applied to all embedded holes.
+    Used by ProbeGreedyNavigationStrategy and the prediction viewer, so both show the same thing.
+    Returns (None, reason) when no prediction is possible.
+
+    status 'rejected': the probes rank this grid's labelled holes the wrong way round (calibrate()
+    returned None). p_good then holds the uncalibrated prior, for display only; navigation ignores it."""
+    probes = load_probes(probe_directories())
+    if not probes:
+        return None, 'No quality probe installed (config/smartscope/navigation_probes).'
+    if not SimSiamEmbedding().is_embedding_data(grid, 'hole'):
+        return None, 'No SimSiam hole embeddings for this grid yet.'
+    index, embeddings = load_hole_embeddings(grid)
+    probes = [probe for probe in probes if probe.emb_dim == embeddings.shape[1]]
+    if not probes:
+        logger.warning(f'No quality probe matches the {embeddings.shape[1]}-dim hole embeddings.')
+        return None, f'No quality probe matches the {embeddings.shape[1]}-dim hole embeddings.'
+
+    labels = {hole_id: label for hole_id, label in curation_labels(grid, level='hole').items() if hole_id in index}
+    n_good = sum(labels.values())
+    n_bad = len(labels) - n_good
+    calibration = calibrate(probes, embeddings[[index[h] for h in labels]], np.array(list(labels.values())))
+    if calibration is None:
+        shown = Calibration(probes, np.full(len(probes), 1.0 / len(probes)), 0.0)
+        return QualityPredictions(index, shown.predict(embeddings), labels, None, 'rejected',
+                                  f'The probe doesn\'t separate this grid\'s {n_good} good / {n_bad} bad curated holes '
+                                  f'(no better than chance, or the wrong way round), so the predicted-quality navigation '
+                                  f'falls back to the original order. '
+                                  f'Showing the uncalibrated probe.'), ''
+    if calibration.is_calibrated:
+        status_, message = 'calibrated', f'Calibrated on {n_good} good / {n_bad} bad curated holes.'
+    else:
+        status_, message = 'uncalibrated', (f'Uncalibrated: needs at least 2 good and 2 bad curated holes '
+                                            f'(has {n_good} good / {n_bad} bad). Showing the pretrained probe as is.')
+    return QualityPredictions(index, calibration.predict(embeddings), labels, calibration, status_, message), ''
+
+
+@dataclass
 class ProbeGreedyNavigationStrategy(NavigationStrategy):
     verbose_name = 'Greedy (predicted quality + distance)'
     description = ('Score each eligible hole with the pretrained SimSiam quality probe(s), recalibrated on this '
@@ -136,35 +184,24 @@ class ProbeGreedyNavigationStrategy(NavigationStrategy):
     def get_square_queue(self):
         return OriginalNavigationStrategy(self.grid).get_square_queue()
 
-    def _grid_labels(self):
-        """Hole-level labels on this grid: 1 if any of its micrographs is Good, else 0."""
-        return curation_labels(self.grid, level='hole')
-
     def get_hole_queue(self):
         candidates = list(self.grid.holemodel_set.filter(selected=True, square_id__status=status.COMPLETED).
             exclude(status__in=[status.SKIPPED, status.COMPLETED]))
         fallback = sorted(candidates, key=lambda h: (h.square_id.completion_time, h.number))
-
-        probes = load_probes(probe_directories())
-        if not candidates or not probes or not SimSiamEmbedding().is_embedding_data(self.grid, 'hole'):
-            return fallback
-        index, embeddings = load_hole_embeddings(self.grid)
-        probes = [probe for probe in probes if probe.emb_dim == embeddings.shape[1]]
-        if not probes:
-            logger.warning(f'No quality probe matches the {embeddings.shape[1]}-dim hole embeddings.')
+        if not candidates:
             return fallback
 
-        labels = {hole_id: label for hole_id, label in self._grid_labels().items() if hole_id in index}
-        calibration = calibrate(probes, embeddings[[index[h] for h in labels]], np.array(list(labels.values())))
-        if calibration is None:
+        predictions, _ = hole_quality_predictions(self.grid)
+        if predictions is None or predictions.status == 'rejected':
             return fallback
-        logger.info(f'Probe navigation: {calibration}')
+        logger.info(f'Probe navigation: {predictions.calibration}')
 
+        index = predictions.index
         scored = [h for h in candidates if h.hole_id in index]
         unscored = [h for h in fallback if h.hole_id not in index]
         if not scored:
             return fallback
-        score = calibration.predict(embeddings[[index[h.hole_id] for h in scored]])
+        score = predictions.p_good[[index[h.hole_id] for h in scored]]
 
         reference = GreedyNavigationStrategy._reference_coords(self.grid.holemodel_set)
         if reference is not None:

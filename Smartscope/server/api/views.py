@@ -145,6 +145,9 @@ class UpdateTargetsView(APIView):
             return Response(self.response)
         objects_ids = data.pop('ids',[])
         function(model=model,objects_ids=objects_ids,value=data.pop('new_value'),method=method)
+        # The update is saved: report it even if the map can't be redrawn for this display
+        # (e.g. a curation label set while the map shows the SimSiam embeddings).
+        response = dict(success=True)
         try:
             instance = model.objects.get(pk=objects_ids[0]).parent
             response = SvgSerializer(instance=instance, display_type=data.pop('display_type','classifiers'), method=method).data

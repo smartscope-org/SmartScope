@@ -45,13 +45,26 @@
             {% endif %}
         </div>
     </div>
-    <a hx-get="{% url 'selector_view' grid_id=instance.grid_id.pk selector=method maglevel=instance.prefix_lower %}" 
+    {# Gear: settings/viewer for the current display. Selectors -> selector viewer, embeddings -> SimSiam UMAP viewer. #}
+    {% if display_type == 'embeddings' %}
+    <a hx-get="{% url 'umap_view' grid_id=instance.grid_id.pk maglevel=instance.prefix_lower %}"
+        hx-trigger="mousedown" class="nav-link px-0"
+        hx-on--before-request="createHTMXloadingMessage(event, 'Loading SimSiam UMAP')"
+        hx-on--after-request="processHTMXloadingMessage(event)"
+        hx-target="closest .report-pane"
+        hx-swap="beforeend"
+        style="display: inline-flex; align-items: center;"
+        data-bs-toggle="tooltip" data-bs-placement="top" title="View the SimSiam UMAP"><i class="bi bi-gear-fill small"></i>
+    </a>
+    {% else %}
+    <a hx-get="{% url 'selector_view' grid_id=instance.grid_id.pk selector=method maglevel=instance.prefix_lower %}"
         hx-trigger="mousedown" class="nav-link {% if display_type != 'selectors' %}disabled{% endif %} px-0"
         hx-on--before-request="createHTMXloadingMessage(event, 'Loading selector viewer')"
         hx-on--after-request="processHTMXloadingMessage(event)"
-        hx-target="closest .report-pane" 
+        hx-target="closest .report-pane"
         hx-swap="beforeend"
         style="display: inline-flex; align-items: center;"
         data-bs-toggle="tooltip" data-bs-placement="top" title="Edit selector"><i class="bi {% if display_type == 'selectors' %}bi-gear-fill{% else %}bi-gear{% endif %} small"></i>
     </a>
+    {% endif %}
 </li>

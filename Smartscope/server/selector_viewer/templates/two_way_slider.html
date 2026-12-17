@@ -42,6 +42,7 @@
 {{ others_rejected|json_script:"othersRejected" }}
 {{ curation|json_script:"curation" }}
 {{ target_state_by_id|json_script:"targetStateById" }}
+{{ embedding_scores|json_script:"embeddingScores" }}
 
 <script>
     $('#fullOverlayMenu').ready(function() {
@@ -60,7 +61,10 @@
         const othersRejected = JSON.parse(document.getElementById('othersRejected').textContent);
         // Curated high-mag label per target: 'good', 'bad' or null (not curated).
         const curation = JSON.parse(document.getElementById('curation').textContent);
-        // pk -> [rejectedByOthers, curation], for the square images.
+        // Proximity score on the full SimSiam embedding (null for the reference targets: curated, or
+        // rejected by the other filters), shown instead of the grey/red when 'Color by embedding score' is on.
+        const embeddingScores = JSON.parse(document.getElementById('embeddingScores').textContent);
+        // pk -> [rejectedByOthers, curation, embedding score], for the square images.
         const targetStateById = JSON.parse(document.getElementById('targetStateById').textContent);
 
         const minvalue = {{ values_range.0 }};
@@ -100,6 +104,26 @@
             return curated === 'good' ? 'good' : 'none';
         }
         const STATE_COLOR = { good: GOOD_COLOR, bad: BAD_COLOR, none: NONE_COLOR };
+
+        // RdYlGn (plotly.colors.diverging.RdYlGn), 0 = red ... 1 = green.
+        const RDYLGN = [[165,0,38], [215,48,39], [244,109,67], [253,174,97], [254,224,139], [255,255,191],
+                        [217,239,139], [166,217,106], [102,189,99], [26,152,80], [0,104,55]];
+        function scoreColor(v) {
+            const t = Math.min(Math.max(v, 0), 1) * (RDYLGN.length - 1);
+            const k = Math.min(Math.floor(t), RDYLGN.length - 2), f = t - k;
+            const c = RDYLGN[k].map((a, j) => Math.round(a + f * (RDYLGN[k + 1][j] - a)));
+            return 'rgb(' + c.join(',') + ')';
+        }
+        function colourByScore() { return $('#selectorScoreColour').is(':checked'); }
+        // Colour of a target: its embedding score when that view is on and it has one, else its state.
+        function targetColor(state, score) {
+            return colourByScore() && score !== null && score !== undefined ? scoreColor(score) : STATE_COLOR[state];
+        }
+        $('#selectorScoreColour').on('change', function() {
+            $('#selectorScoreLegend').toggleClass('d-none', !colourByScore()).toggleClass('d-flex', colourByScore());
+            updatePlotColors();
+            updateSvgColor();
+        });
 
         function positionHandles() {
             const pos1 = valueToPos(low);
@@ -215,9 +239,9 @@
             pointStates = selectorValues.map(function(v, i) {
                 return targetState(v, othersRejected[i], curation[i]);
             });
-            const colors = pointStates.map(function(state) {
+            const colors = pointStates.map(function(state, i) {
                 counts[state]++;
-                return STATE_COLOR[state];
+                return targetColor(state, embeddingScores[i]);
             });
             Plotly.restyle('selectorPlot', { 'marker.color': [colors] }, [0]);
             $('#selectorCounts').html(
@@ -250,8 +274,8 @@
                 if (isNaN(itemValue)) {
                     console.warn('selectorTarget missing/invalid value attribute:', this);
                 }
-                const st = targetStateById[$(this).attr('id')] || [false, null];
-                $(this).attr('stroke', STATE_COLOR[targetState(itemValue, st[0], st[1])]);
+                const st = targetStateById[$(this).attr('id')] || [false, null, null];
+                $(this).attr('stroke', targetColor(targetState(itemValue, st[0], st[1]), st[2]));
             });
         }
     });

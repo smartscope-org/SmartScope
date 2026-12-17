@@ -1,0 +1,316 @@
+{% extends 'general/full_overlay.html' %}
+
+{% block title %}SimSiam UMAP{% endblock %}
+
+{% block overlay_content %}
+{% include 'viewer_layout.html' %}
+
+{% if reason %}
+<div class="alert alert-secondary mt-2">{{ reason }}</div>
+{% else %}
+<style>
+    /* High-mag card of a clicked hole, over the plot (the overlay is above the page's own popups). */
+    #umapCardPopup {
+        position: absolute;
+        inset: 3.5rem 0 0 0;
+        background: white;
+        z-index: 10;
+        overflow: auto;
+        padding: 0 0.5rem 0.5rem;
+    }
+    /* The card keeps .popupFull so its pan & zoom controls work, but stays inside this panel. */
+    #umapCardPopup .holeCard.popupFull {
+        position: static;
+        transform: none;
+        width: 100%;
+        height: auto;
+        margin: 0;
+        overflow: visible;
+        z-index: auto;
+    }
+    #umapCardPopup .holeCard svg, #umapCardPopup .holeCard img { max-height: calc(100vh - 16rem); object-fit: contain; }
+</style>
+
+<div id="selectorLayout">
+<div class="fixed-row">
+    <span class="small text-muted">
+        The grid's {{ target_name }} at their SimSiam UMAP position (last clustering).
+        Diamonds are curated {{ target_name }}, colored by their label. Red: rejected by the selection (selectors, stage range, classifiers).
+        Everything else is colored by its distance to the nearest good (curated good) and nearest bad
+        (curated bad or rejected) {{ target_name|slice:":-1" }}: score = d<sub>bad</sub> / (d<sub>good</sub> + d<sub>bad</sub>),
+        green near good, red near bad, yellow halfway (gray until there is at least one good and one bad).
+        The distance is the cosine distance between the full SimSiam embeddings, or the distance on this UMAP.
+        Click a legend entry to hide or show that group.
+        {% if clickable %}Click a completed hole to open its high-mag card and curate it.{% endif %}
+        {% if n_off_map %}{{ n_off_map }} of {{ n_holes }} {{ target_name }} are not shown: they were embedded after the last clustering.{% endif %}
+    </span>
+    <div class="form-check form-switch mt-1">
+        <input class="form-check-input" type="checkbox" role="switch" id="umapOnlyCompleted">
+        <label class="form-check-label small" for="umapOnlyCompleted">
+            Only completed {{ target_name }} (<span id="umapCompletedCount"></span>)
+        </label>
+    </div>
+    <div class="d-flex flex-row align-items-center gap-2 small mt-1">
+        <span>Score distance:</span>
+        <div class="btn-group btn-group-sm" role="group">
+            <input type="radio" class="btn-check" name="umapDistance" id="umapDistanceEmbedding" value="embedding"
+                   {% if emb_version %}checked{% else %}disabled{% endif %}>
+            <label class="btn btn-outline-secondary" for="umapDistanceEmbedding"
+                   {% if not emb_version %}title="No SimSiam embeddings for this grid"{% endif %}>Full embedding (cosine)</label>
+            <input type="radio" class="btn-check" name="umapDistance" id="umapDistanceUmap" value="umap"
+                   {% if not emb_version %}checked{% endif %}>
+            <label class="btn btn-outline-secondary" for="umapDistanceUmap">UMAP</label>
+        </div>
+        <span id="umapScoreStatus" class="text-muted"></span>
+    </div>
+</div>
+
+<div id="selectorPlotArea">
+{{ graph|safe }}
+</div>
+</div>
+
+<div id="umapCardPopup" class="d-none">
+    <div class="d-flex flex-row align-items-center gap-2 py-1">
+        <button id="umapCardClose" class="btn btn-sm btn-outline-secondary" title="Back to the UMAP (Esc)">
+            <i class="bi bi-arrow-left"></i> UMAP
+        </button>
+        <span id="umapCardCuration" class="badge"></span>
+        <div id="umapCardShots" class="btn-group btn-group-sm"></div>
+        <span class="small text-muted">Rate the hole with the card's Rating menu. Left / right arrows switch shots.</span>
+    </div>
+    <div id="umapCardBody"></div>
+</div>
+
+{{ points|json_script:"umapPoints" }}
+{{ groups|json_script:"umapGroups" }}
+{{ curation_classes|json_script:"umapCurationClasses" }}
+<script>
+(function() {
+    const PLOT = 'umapPlot';
+    const UNPREDICTED_COLOR = '#b0b0b0';
+    const P = JSON.parse(document.getElementById('umapPoints').textContent);
+    const GROUPS = JSON.parse(document.getElementById('umapGroups').textContent);
+    // Rating menu entry (class name) -> 'good' or 'bad', from the curation plugin's class values.
+    const CURATION_CLASSES = JSON.parse(document.getElementById('umapCurationClasses').textContent);
+    const CURATION_METHOD = '{{ curation_method|escapejs }}';
+    const CLICKABLE = {{ clickable|yesno:"true,false" }};
+    const EMB_VERSION = {% if emb_version %}'{{ emb_version|escapejs }}'{% else %}null{% endif %};
+    const SCORES_URL = '{% url "umap_scores" grid_id=grid_id maglevel=maglevel %}';
+    const N = P.pk.length;
+    const groupIndex = Object.fromEntries(GROUPS.map((g, k) => [g.key, k]));
+    const $popup = $('#umapCardPopup');
+    const $only = $('#umapOnlyCompleted');
+
+    // Point index of each plotted marker, per trace (to map a click back to the target).
+    let traceRows = GROUPS.map(() => []);
+
+    function groupOf(i) {
+        if (P.curated[i]) return P.curated[i];
+        return P.rejected[i] ? 'rejected' : 'unpredicted';
+    }
+
+    // Proximity score of each unpredicted target: d_bad / (d_good + d_bad) on the UMAP, with d_good the
+    // distance to the nearest curated-good target and d_bad to the nearest curated-bad or rejected one.
+    // 1 = on a good one, 0 = on a bad one. null for the reference targets, or when either set is empty.
+    let scores = new Array(N).fill(null);           // on the UMAP, computed here
+    let embScores = P.emb_score.slice();            // on the full embedding, computed by the server
+
+    function distanceMode() { return $('input[name="umapDistance"]:checked').val(); }
+
+    function scoreOf(i) {
+        if (distanceMode() === 'embedding' && P.emb_row[i] >= 0) return embScores[i];
+        return scores[i];
+    }
+
+    function nearest(i, refs) {
+        let best = Infinity;
+        const xi = P.x[i], yi = P.y[i];
+        for (let r = 0; r < refs.length; r++) {
+            const j = refs[r], dx = P.x[j] - xi, dy = P.y[j] - yi, d = dx * dx + dy * dy;
+            if (d < best) best = d;
+        }
+        return Math.sqrt(best);
+    }
+
+    function computeScores() {
+        const good = [], bad = [];
+        for (let i = 0; i < N; i++) {
+            const g = groupOf(i);
+            if (g === 'good') good.push(i);
+            else if (g !== 'unpredicted') bad.push(i);   // curated bad or rejected
+        }
+        scores = new Array(N).fill(null);
+        if (!good.length || !bad.length) return;
+        for (let i = 0; i < N; i++) {
+            if (groupOf(i) !== 'unpredicted') continue;
+            const dGood = nearest(i, good), dBad = nearest(i, bad);
+            scores[i] = dGood + dBad > 0 ? dBad / (dGood + dBad) : 0.5;
+        }
+    }
+
+    function hoverText(i) {
+        let text = P.pk[i];
+        const score = scoreOf(i);
+        if (score !== null) text += '<br>score ' + score.toFixed(2);
+        if (!P.completed[i]) return text;
+        if (CLICKABLE && P.shots[i].length) return text + '<br>completed: click to curate';
+        return text + '<br>completed';
+    }
+
+    function render() {
+        const onlyCompleted = $only.is(':checked');
+        const xs = GROUPS.map(() => []), ys = GROUPS.map(() => []), texts = GROUPS.map(() => []);
+        traceRows = GROUPS.map(() => []);
+        for (let i = 0; i < N; i++) {
+            if (onlyCompleted && !P.completed[i]) continue;
+            const k = groupIndex[groupOf(i)];
+            xs[k].push(P.x[i]); ys[k].push(P.y[i]); texts[k].push(hoverText(i));
+            traceRows[k].push(i);
+        }
+        const names = GROUPS.map((g, k) => g.name + ' (' + xs[k].length + ')');
+        Plotly.restyle(PLOT, { x: xs, y: ys, text: texts, name: names }, GROUPS.map((g, k) => k));
+        const k = groupIndex['unpredicted'];
+        const scored = traceRows[k].some(i => scoreOf(i) !== null);
+        Plotly.restyle(PLOT, {
+            'marker.color': [scored ? traceRows[k].map(i => { const v = scoreOf(i); return v === null ? 0.5 : v; }) : UNPREDICTED_COLOR],
+            'marker.showscale': [scored],
+        }, [k]);
+    }
+
+    $('#umapCompletedCount').text(P.completed.filter(Boolean).length);
+    $only.on('change', render);
+    $('input[name="umapDistance"]').on('change', render);
+    computeScores();
+    render();
+
+    // After a rating: the good / bad sets changed, so ask the server for the embedding scores again.
+    let scoreRequest = 0;
+    async function refreshEmbScores() {
+        if (!EMB_VERSION) return;
+        const request = ++scoreRequest;
+        const query = [], good = [], bad = [];
+        for (let i = 0; i < N; i++) {
+            const row = P.emb_row[i];
+            if (row < 0) continue;
+            const g = groupOf(i);
+            if (g === 'good') good.push(row);
+            else if (g === 'unpredicted') query.push(i);
+            else bad.push(row);
+        }
+        $('#umapScoreStatus').text('Updating scores…');
+        try {
+            const response = await fetch(SCORES_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+                body: JSON.stringify({ version: EMB_VERSION, query: query.map(i => P.emb_row[i]), good: good, bad: bad }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+            if (request !== scoreRequest) return;   // a newer rating is being scored
+            embScores = new Array(N).fill(null);
+            query.forEach((i, q) => { embScores[i] = data.scores[q]; });
+            $('#umapScoreStatus').text('');
+            render();
+        } catch (err) {
+            console.error('UMAP: could not update the scores', err);
+            if (request === scoreRequest) $('#umapScoreStatus').text('Could not update the scores: ' + err.message);
+        }
+    }
+
+    /* ---------- high-mag card of a completed hole ---------- */
+    let cardRow = null, cardShot = 0, cardRequest = 0;
+
+    function showCuration(i) {
+        const c = P.curated[i];
+        $('#umapCardCuration')
+            .attr('class', 'badge ' + (c === 'good' ? 'bg-success' : c === 'bad' ? 'bg-danger' : 'bg-secondary'))
+            .text(c === 'good' ? 'Curated good' : c === 'bad' ? 'Curated bad' : 'Not curated');
+    }
+
+    async function openCard(i, shot) {
+        const shots = P.shots[i] || [];
+        if (!shots.length) return;
+        shot = Math.max(0, Math.min(shot, shots.length - 1));
+        cardRow = i; cardShot = shot;
+        const request = ++cardRequest;
+        showCuration(i);
+        $('#umapCardShots').html(shots.length < 2 ? '' : shots.map((hm, s) =>
+            '<button type="button" class="btn ' + (s === shot ? 'btn-primary' : 'btn-outline-primary') +
+            '" data-shot="' + s + '">Shot ' + (s + 1) + '</button>').join(''));
+        const $body = $('#umapCardBody').html('<div class="text-muted p-3">Loading…</div>');
+        $popup.removeClass('d-none');
+        let html;
+        try {
+            const response = await fetch('/api/highmag/' + encodeURIComponent(shots[shot]) + '/card/?squareMethod=' + encodeURIComponent(CURATION_METHOD));
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            html = await response.text();
+        } catch (err) {
+            console.error('UMAP: could not load the high-mag card', err);
+            if (request === cardRequest) $body.html('<div class="text-danger p-3">Could not load this high mag.</div>');
+            return;
+        }
+        if (request !== cardRequest) return;   // another hole or shot was opened meanwhile
+        $body.html(html);
+        const wrapper = $body[0].firstElementChild;
+        if (wrapper) wrapper.className = 'w-100 p-0';
+        // Avoid duplicate ids with the Report tab, which may show the same card.
+        $body.find('.holeCard').each(function() {
+            this.dataset.hmId = this.id;
+            this.removeAttribute('id');
+            this.classList.add('popupFull');
+        });
+        $body.find('.zoomBtn').closest('div').remove();
+        $body.find('image.lazyHm[data-href]').each(function() {
+            this.setAttribute('href', this.getAttribute('data-href'));
+            this.removeAttribute('data-href');
+        });
+    }
+
+    function closeCard() {
+        cardRequest++;
+        cardRow = null;
+        $popup.addClass('d-none');
+        $('#umapCardBody').empty();
+    }
+
+    if (CLICKABLE) {
+        document.getElementById(PLOT).on('plotly_click', function(data) {
+            const pt = data.points && data.points[0];
+            if (!pt) return;
+            const i = (traceRows[pt.curveNumber] || [])[pt.pointNumber];
+            if (i === undefined || !P.completed[i]) return;
+            openCard(i, 0);
+        });
+    }
+    $('#umapCardClose').on('click', closeCard);
+    $('#umapCardShots').on('click', '[data-shot]', function() { openCard(cardRow, +$(this).data('shot')); });
+
+    // The card's Rating menu saves the label on the hole (updateTargets); show it on the plot too.
+    $('#umapCardBody').on('mousedown', '.hmQuality [label]', function() {
+        const quality = CURATION_CLASSES[$(this).attr('label')];
+        if (cardRow === null || !quality) return;
+        P.curated[cardRow] = quality;
+        showCuration(cardRow);
+        computeScores();
+        render();
+        refreshEmbScores();
+    });
+
+    // While the card is open: Esc goes back to the UMAP (not out of the overlay) and the arrows
+    // switch shots (instead of the Report tab's hole cards).
+    function onKey(e) {
+        if (!document.body.contains($popup[0])) { window.removeEventListener('keydown', onKey, true); return; }
+        if (cardRow === null) return;
+        if (e.key === 'Escape') closeCard();
+        else if (e.key === 'ArrowLeft') openCard(cardRow, cardShot - 1);
+        else if (e.key === 'ArrowRight') openCard(cardRow, cardShot + 1);
+        else return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    }
+    window.addEventListener('keydown', onKey, true);
+})();
+</script>
+{% endif %}
+{% endblock %}
