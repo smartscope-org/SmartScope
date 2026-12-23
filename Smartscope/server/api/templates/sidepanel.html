@@ -2,6 +2,7 @@
 
 {% for item in items %}
 <a class="bg-dark list-group-item list-group-item-action" id="{{item.pk}}" data-grid-id="{{item.pk}}"
+    {% if field == 'grid_id' %}data-grid-status="{{ item.status|default_if_none:'' }}"{% endif %}
     onclick={{jsfunction}}("{{field}}","{{item.pk}}") href="#">
     <div class="d-flex w-100 justify-content-start align-items-center">
         <span class="menu-collapsed">{{ item }}</span>
