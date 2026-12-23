@@ -1,6 +1,8 @@
 var url = window.location.href;
 var currentState = new Object
 let sessionSocket = null;
+let sessionRequest = 0;
+let reportRequest = 0;
 
 
 
@@ -42,17 +44,11 @@ function selected() {
 
 
 async function loadSidePanelState() {
-    await loadSidePanel(null, null, push = false)
-    for (const [key, val] of Object.entries(currentState)) {
-        // console.log(`${key}, ${val}`)
-        if (key == 'group') {
-            await loadSidePanel(key, val, push = false);
-        } else if (key == 'session_id') {
-            await loadSession(key, val, push = false);
-        } else if (key == 'grid_id') {
-            const wantGrid = currentState.tab !== 'session';
-            await loadReport(key, val, push = false, wantGrid);
-        }
+    await loadSidePanel(null, null, false)
+    const { group, session_id, grid_id } = currentState;
+    if (group) await loadSidePanel('group', group, false);
+    if (session_id) {
+        await loadSession('session_id', session_id, false, grid_id);
     }
 }
 
@@ -317,7 +313,8 @@ function adjustThirdSection() {
     }
 }
 
-async function loadSession(requestfield, val, push = true) {
+async function loadSession(requestfield, val, push = true, restoredGridId = null) {
+    const request = ++sessionRequest;
     var sidepanel_url = "/api/sidepanel/"
     var session_url = `/api/sessionrun/?session_id=${val}`
     var params = [`${requestfield}=${val}`]
@@ -333,8 +330,10 @@ async function loadSession(requestfield, val, push = true) {
         fetchAsync(sidepanel_url, message=`Loading grid panel.`),
     ]);
 
+    if (request !== sessionRequest) return;
+    reportRequest++; // Ignore pending grid responses from the previous workspace.
     if (sessionSocket) { sessionSocket.disconnect(); sessionSocket = null; }
-    if (currentState.session_id && currentState.session_id != val) {
+    if (!restoredGridId || currentState.session_id != val) {
         console.log('Resetting hole and square state')
         delete currentState['grid_id']
         delete currentState['tab']
@@ -356,6 +355,7 @@ async function loadSession(requestfield, val, push = true) {
     }
 
     currentState[requestfield] = val
+    if (!restoredGridId) currentState.tab = 'session';
     $(`#sidebarGrids`).html(gridsHtml)
     $(`#main`).html(mainHtml)
     if (push) { pushState(); selected(); }
@@ -370,9 +370,20 @@ async function loadSession(requestfield, val, push = true) {
     });
     sessionSocket.connect();
     console.log(`Web sockets for session updates was created!`)
+
+    if (restoredGridId) {
+        await loadReport('grid_id', restoredGridId, push, currentState.tab !== 'session');
+        return;
+    }
+
+    // The sidebar is filtered and ordered by grid position.
+    const grids = Array.from(document.querySelectorAll('#sidebarGrids [data-grid-status]'));
+    const grid = grids.find(item => item.dataset.gridStatus !== 'complete') || grids[0];
+    if (grid) await loadReport('grid_id', grid.dataset.gridId, push, false);
 }
 
 async function loadReport(requestfield = null, id = null, push = true, activate = true) {
+    const request = ++reportRequest;
     console.log(`Loading report for grid: ${requestfield}, ${id}, ${push}`)
     
     console.log('Previous grid:', currentState.grid_id)
@@ -394,6 +405,7 @@ async function loadReport(requestfield = null, id = null, push = true, activate 
         var url = `/api/report/?grid_id=${id}`
         console.log(url)
         var report = await fetchAsync(url,message=`Loading report for grid ${id}`)
+        if (request !== reportRequest) return;
         if (typeof report === 'string' && report.indexOf('data-report-not-found') !== -1) return ;
 
         const title = document.querySelector(`[data-grid-id="${id}"]`)?.textContent.trim() ?? `Grid ${id}`;
@@ -414,6 +426,7 @@ async function loadReport(requestfield = null, id = null, push = true, activate 
 
         if (typeof csrftoken === 'undefined') {
             await Promise.all([$.getScript(reportscript), $.getScript(websocketscript)]);
+            if (request !== reportRequest) return;
         }
         if (activate) {
             currentState['tab'] = 'grid';
@@ -422,6 +435,7 @@ async function loadReport(requestfield = null, id = null, push = true, activate 
         if (push) { pushState(); selected(); }
 
         await reportMain()
+        if (request !== reportRequest) return;
         websocketMain()
         console.trace('htmx.process called here')
         htmx.process(htmx.find(`#pane-grid`))

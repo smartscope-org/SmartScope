@@ -122,7 +122,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="log-dock" data-bs-theme="dark">
+                    <div class="log-dock collapsed" data-bs-theme="dark">
                         <div class="log-dock-handle" title="Drag to resize"></div>
                         <ul class="nav nav-tabs log-dock-tabs px-1 m-0 d-flex w-100" style="height: 28px;" role="tablist">
                             <li class="nav-item position-relative">
@@ -140,7 +140,7 @@
                                     title="Download pipeline log" aria-label="Download pipeline log"></a>
                             </li>
                             <li class="nav-item ms-auto d-flex align-items-center">
-                                <button class="log-dock-toggle btn btn-sm btn-link p-0 px-2" type="button" aria-expanded="true" title="Collapse logs">
+                                <button class="log-dock-toggle btn btn-sm btn-link p-0 px-2" type="button" aria-expanded="false" title="Expand logs">
                                 <i class="bi bi-chevron-down"></i>
                                 </button>
                             </li>
@@ -252,7 +252,7 @@
     }
 
     // collapse / expand via chevron; clicking a log tab while collapsed also expands
-    document.addEventListener('click', e => {
+    document.getElementById('sessionTabs').addEventListener('click', e => {
         const btn = e.target.closest('.log-dock-toggle');
         if (btn) {
             const dock = btn.closest('.log-dock');
@@ -264,7 +264,7 @@
     });
 
     // drag the top handle to resize
-    document.addEventListener('pointerdown', e => {
+    document.getElementById('sessionTabs').addEventListener('pointerdown', e => {
         const handle = e.target.closest('.log-dock-handle');
         if (!handle) return;
         e.preventDefault();
@@ -290,7 +290,7 @@
         handle.addEventListener('pointermove', move);
         handle.addEventListener('pointerup', up);
     });
-    document.addEventListener('shown.bs.tab', e => {
+    document.getElementById('sessionTabs').addEventListener('shown.bs.tab', e => {
         const t = e.target.dataset.tab;                           // log-dock tabs have no data-tab: ignored
         console.log("current active tab", t)
         if ((t === 'session' || t === 'grid') && t !== currentState.tab) {
